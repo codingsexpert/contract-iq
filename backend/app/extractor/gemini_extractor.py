@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
@@ -196,8 +197,30 @@ class GeminiContractExtractor:
         from google import genai
         from google.genai import types
 
-        model_name = self._select_model(parsed_doc, force_pro=force_pro)
-        client = genai.Client(api_key=self.api_key)
+        primary_model = self._select_model(parsed_doc, force_pro=force_pro)
+        if primary_model == self.pro_model:
+            candidate_models = [
+                self.pro_model,
+                self.flash_model,
+                "gemini-3.5-flash-lite",
+                "gemini-3-flash-preview",
+                "gemini-3.1-flash-lite",
+            ]
+        else:
+            candidate_models = [
+                self.flash_model,
+                "gemini-3.5-flash-lite",
+                "gemini-3-flash-preview",
+                "gemini-3.1-flash-lite",
+            ]
+        # Deduplicate while preserving order
+        candidate_models = list(dict.fromkeys(candidate_models))
+
+        # 25s per-request timeout so overloaded models fail over quickly instead of hanging.
+        client = genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(timeout=25000),
+        )
 
         prompt = _EXTRACTION_PROMPT + "\n\n" + _format_document_context(parsed_doc)
         if validation_feedback:
@@ -215,37 +238,65 @@ class GeminiContractExtractor:
                     types.Part.from_bytes(data=png, mime_type="image/png")
                 )
 
-        trace = None
-        if self._langfuse is not None:
+        response = None
+        model_name = primary_model
+        last_exc: Optional[Exception] = None
+        for candidate in candidate_models:
             try:
-                trace = self._langfuse.trace(
-                    name="contractiq.extract_document",
-                    metadata={
-                        "filename": parsed_doc.filename,
-                        "model": model_name,
-                        "vision_fallback_pages": parsed_doc.vision_fallback_pages,
-                        "retry": bool(validation_feedback),
-                    },
+                response = client.models.generate_content(
+                    model=candidate,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=_RawContractExtraction,
+                        temperature=0.0,
+                    ),
                 )
-            except Exception:
-                trace = None
+                model_name = candidate
+                break
+            except Exception as exc:
+                last_exc = exc
+                err_str = str(exc)
+                if any(
+                    tok in err_str.lower()
+                    for tok in (
+                        "503",
+                        "unavailable",
+                        "429",
+                        "resource_exhausted",
+                        "404",
+                        "not_found",
+                        "timeout",
+                        "deadline_exceeded",
+                    )
+                ):
+                    logger.warning("Model %s error (%s); trying fallback.", candidate, err_str[:120])
+                    time.sleep(1.0)
+                    continue
+                raise
 
-        response = client.models.generate_content(
-            model=model_name,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=_RawContractExtraction,
-                temperature=0.0,
-            ),
-        )
+        if response is None:
+            raise RuntimeError(f"All Gemini models failed for {parsed_doc.filename}: {last_exc}")
 
         raw_json = response.text or "{}"
         parsed = _RawContractExtraction.model_validate(json.loads(raw_json))
 
-        if trace is not None:
+        if self._langfuse is not None:
             try:
-                trace.update(output={"doc_type": parsed.doc_type.value, "line_items": len(parsed.line_items)})
+                if hasattr(self._langfuse, "create_event"):
+                    self._langfuse.create_event(
+                        name="contractiq.extract_document",
+                        metadata={
+                            "filename": parsed_doc.filename,
+                            "model": model_name,
+                            "primary_model": primary_model,
+                            "fallback_used": model_name != primary_model,
+                            "vision_fallback_pages": parsed_doc.vision_fallback_pages,
+                            "retry": bool(validation_feedback),
+                            "doc_type": parsed.doc_type.value,
+                            "line_items": len(parsed.line_items),
+                        },
+                    )
                 self._langfuse.flush()
             except Exception:
                 pass
