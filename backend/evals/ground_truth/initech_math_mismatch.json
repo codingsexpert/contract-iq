@@ -1,0 +1,28 @@
+{
+  "deal_id": "initech_math_mismatch",
+  "expected_conflicts": [],
+  "expected_math_errors": [
+    {
+      "rule": "line_items_sum_equals_arr",
+      "line_items_sum": 52000.0,
+      "stated_amount": 58000.0,
+      "difference": 6000.0
+    }
+  ],
+  "documents": [
+    "initech_math_mismatch_order_form.pdf"
+  ],
+  "effective_terms": {
+    "vendor_name": "NovaBilling AI",
+    "customer_name": "Initech Solutions",
+    "effective_date": "2026-04-01",
+    "end_date": "2027-03-31",
+    "term_months": 12,
+    "currency": "USD",
+    "billing_cycle": "ANNUAL",
+    "payment_terms_days": 45,
+    "total_contract_value": 58000.0,
+    "annual_recurring_revenue": 58000.0,
+    "auto_renew": false
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "deal_id": "acme_clean",
+  "expected_conflicts": [],
+  "expected_math_errors": [],
+  "documents": [
+    "acme_clean_msa.pdf",
+    "acme_clean_order_form.pdf"
+  ],
+  "effective_terms": {
+    "vendor_name": "CloudPulse Inc.",
+    "customer_name": "Acme Logistics Corp.",
+    "effective_date": "2026-01-01",
+    "end_date": "2026-12-31",
+    "term_months": 12,
+    "currency": "USD",
+    "billing_cycle": "ANNUAL",
+    "payment_terms_days": 30,
+    "late_fee_percent": 1.5,
+    "total_contract_value": 48000.0,
+    "annual_recurring_revenue": 48000.0,
+    "auto_renew": true,
+    "renewal_notice_days": 60
+  }
+}

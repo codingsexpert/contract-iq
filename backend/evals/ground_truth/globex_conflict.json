@@ -1,0 +1,42 @@
+{
+  "deal_id": "globex_conflict",
+  "expected_conflicts": [
+    {
+      "field": "payment_terms_days",
+      "lower_doc": "globex_conflict_msa.pdf",
+      "lower_value": 30,
+      "higher_doc": "globex_conflict_order_form.pdf",
+      "higher_value": 60
+    },
+    {
+      "field": "renewal_notice_days",
+      "lower_doc": "globex_conflict_msa.pdf",
+      "lower_value": 60,
+      "higher_doc": "globex_conflict_order_form.pdf",
+      "higher_value": 30
+    },
+    {
+      "field": "total_contract_value",
+      "lower_doc": "globex_conflict_order_form.pdf",
+      "lower_value": 50000.0,
+      "higher_doc": "globex_conflict_amendment.pdf",
+      "higher_value": 71250.0
+    }
+  ],
+  "expected_math_errors": [],
+  "documents": [
+    "globex_conflict_msa.pdf",
+    "globex_conflict_order_form.pdf",
+    "globex_conflict_amendment.pdf"
+  ],
+  "effective_terms": {
+    "vendor_name": "DataForge Systems",
+    "customer_name": "Globex Manufacturing Ltd.",
+    "currency": "USD",
+    "billing_cycle": "ANNUAL",
+    "payment_terms_days": 60,
+    "total_contract_value": 71250.0,
+    "auto_renew": true,
+    "renewal_notice_days": 30
+  }
+}

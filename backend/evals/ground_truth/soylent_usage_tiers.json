@@ -1,0 +1,21 @@
+{
+  "deal_id": "soylent_usage_tiers",
+  "expected_conflicts": [],
+  "expected_math_errors": [],
+  "documents": [
+    "soylent_usage_tier_contract.pdf"
+  ],
+  "effective_terms": {
+    "vendor_name": "VectorStream Inc.",
+    "customer_name": "Soylent Digital",
+    "effective_date": "2026-05-01",
+    "end_date": "2027-04-30",
+    "term_months": 12,
+    "currency": "USD",
+    "billing_cycle": "USAGE_BASED",
+    "payment_terms_days": 30,
+    "minimum_annual_commitment": 24000.0,
+    "auto_renew": true,
+    "renewal_notice_days": 45
+  }
+}
