@@ -1,5 +1,11 @@
+export interface TruthRow {
+  label: string;
+  value: string;
+  pending?: boolean;
+}
+
 interface BillingTruthProps {
-  rows: Array<[string, string]>;
+  rows: TruthRow[];
   badgeText: string;
   badgeTone: "success" | "warning" | "danger";
 }
@@ -15,10 +21,13 @@ export default function BillingTruthCard({ rows, badgeText, badgeTone }: Billing
         <span className={`badge ${badgeTone}`}>{badgeText}</span>
       </div>
       <div className="truthGrid">
-        {rows.map(([label, value]) => (
-          <div key={label} className="truthItem">
-            <span>{label}</span>
-            <strong>{value}</strong>
+        {rows.map((row) => (
+          <div key={row.label} className="truthItem">
+            <span>
+              {row.label}
+              {row.pending && <em className="pendingTag" style={{ fontStyle: "normal" }}>Pending</em>}
+            </span>
+            <strong style={row.pending ? { opacity: 0.78 } : undefined}>{row.value}</strong>
           </div>
         ))}
       </div>

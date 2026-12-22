@@ -339,6 +339,7 @@ strong, .truthItem strong, .timelineRow strong { font-variant-numeric: tabular-n
 }
 .dark .conflictCard { background: var(--surface-2); }
 .conflictCard.active { border-color: var(--warning); }
+.dark .conflictCard.active { border-color: rgba(251, 191, 36, 0.55); box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.15); }
 .conflictCard.resolved {
   display: flex; align-items: center; gap: 11px;
   border-color: var(--border); background: var(--success-soft); cursor: default;
@@ -403,16 +404,33 @@ strong, .truthItem strong, .timelineRow strong { font-variant-numeric: tabular-n
 .termLabel { color: var(--text-muted); width: 150px; flex-shrink: 0; font-size: 12.5px; }
 .termValue { flex: 1; min-width: 0; font-weight: 600; }
 .editBtn {
-  border: none; background: transparent; color: var(--text-faint);
-  opacity: 0.4; padding: 4px; border-radius: 6px; display: grid; place-items: center;
+  border: none; background: transparent; color: var(--text-muted);
+  opacity: 0.72; padding: 5px; border-radius: 6px; display: grid; place-items: center;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
-.termRow:hover .editBtn { opacity: 1; color: var(--text); }
+.termRow:hover .editBtn, .editBtn:hover { opacity: 1; background: var(--surface-hover); color: var(--text); }
 .inlineEdit {
-  display: flex; gap: 6px; margin-top: 6px;
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 0 10px 24px;
+  max-width: 420px;
 }
 .inlineEdit input {
   flex: 1; background: var(--surface-2); color: var(--text);
-  border: 1px solid var(--border-strong); border-radius: 7px; padding: 5px 9px; font-size: 12.5px; outline: none;
+  border: 1px solid var(--border-strong); border-radius: 7px; padding: 6px 10px; font-size: 12.5px; outline: none;
+}
+.inlineEdit input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.pendingTag {
+  font-size: 10px; font-weight: 600;
+  color: var(--warning);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  margin-left: 6px;
+  vertical-align: middle;
 }
 
 /* ============ Timeline / JSON / table / footer ============ */

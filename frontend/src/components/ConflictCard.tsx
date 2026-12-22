@@ -32,6 +32,7 @@ interface Props {
 export default function ConflictCard(p: Props) {
   const { conflict } = p;
   const chosen = conflict.options.find((o) => o.id === p.choice) || conflict.options[1];
+  const isSuggestedSelected = Boolean(chosen.suggested);
 
   if (p.resolved) {
     return (
@@ -93,24 +94,38 @@ export default function ConflictCard(p: Props) {
       </div>
 
       <div className="conflictActions">
-        <button
-          className="smallPrimaryBtn"
-          onClick={(e) => {
-            e.stopPropagation();
-            p.onAcceptSuggestion();
-          }}
-        >
-          Accept suggestion
-        </button>
-        <button
-          className="ghostBtn small"
-          onClick={(e) => {
-            e.stopPropagation();
-            p.onConfirm();
-          }}
-        >
-          Confirm selected
-        </button>
+        {isSuggestedSelected ? (
+          <button
+            className="smallPrimaryBtn"
+            onClick={(e) => {
+              e.stopPropagation();
+              p.onConfirm();
+            }}
+          >
+            Confirm {chosen.value}
+          </button>
+        ) : (
+          <>
+            <button
+              className="smallPrimaryBtn"
+              onClick={(e) => {
+                e.stopPropagation();
+                p.onConfirm();
+              }}
+            >
+              Confirm {chosen.value}
+            </button>
+            <button
+              className="ghostBtn small"
+              onClick={(e) => {
+                e.stopPropagation();
+                p.onAcceptSuggestion();
+              }}
+            >
+              Use suggested
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

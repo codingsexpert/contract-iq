@@ -38,7 +38,7 @@ export default function VerifiedTerms({
       <div className="cardHead" style={{ marginBottom: 8 }}>
         <div>
           <p className="sectionLabel">Verified terms</p>
-          <h2>No conflicts found</h2>
+          <h2>Agreed across documents</h2>
         </div>
         <span className="badge success">{items.length} terms</span>
       </div>
@@ -64,11 +64,16 @@ export default function VerifiedTerms({
                     <span className="termLabel">{item.label}</span>
                     <strong className="termValue">
                       {hasOverride ? overrides[item.key] : item.value}
+                      {hasOverride && (
+                        <span className="badge accent" style={{ marginLeft: 8 }}>
+                          Edited
+                        </span>
+                      )}
                     </strong>
                     <span className="sourceChip">{item.source}</span>
                     <button
                       className="editBtn"
-                      title="Edit"
+                      title={`Edit ${item.label}`}
                       aria-label={`Edit ${item.label}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -83,12 +88,23 @@ export default function VerifiedTerms({
                       <input
                         autoFocus
                         value={overrides[item.key] ?? ""}
-                        placeholder={`Override ${item.label}...`}
+                        placeholder={`New value (current: ${item.value})`}
                         onChange={(e) => onOverrideChange(item.key, e.target.value)}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === "Escape") setEditingKey(null);
                         }}
                       />
+                      {hasOverride && (
+                        <button
+                          className="ghostBtn small"
+                          onClick={() => {
+                            onOverrideChange(item.key, "");
+                            setEditingKey(null);
+                          }}
+                        >
+                          Reset
+                        </button>
+                      )}
                       <button
                         className="smallPrimaryBtn"
                         onClick={() => setEditingKey(null)}

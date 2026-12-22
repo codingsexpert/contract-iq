@@ -54,6 +54,16 @@ const GROUPS: Record<string, VerifiedTermItem["group"]> = {
 
 function fmtValue(field: string, raw: unknown): string {
   if (raw === null || raw === undefined || raw === "") return "—";
+  if (field === "effective_date" || field === "end_date") {
+    const d = new Date(`${String(raw)}T00:00:00`);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+      });
+    }
+  }
   if (field === "payment_terms_days") return `Net ${raw} days`;
   if (field === "renewal_notice_days") return `${raw} days notice`;
   if (field === "term_months") return `${raw} months`;
@@ -282,7 +292,7 @@ export default function Page() {
   const resolvedCount = uiConflicts.filter((c) => resolved[c.id]).length;
   const allResolved = resolvedCount === uiConflicts.length;
 
-  const truthRows: Array<[string, string]> = useMemo(() => {
+  const truthRows = useMemo(() => {
     if (!deal) return [];
     const base: Record<string, unknown> = { ...deal.validation.resolved_terms };
     uiConflicts.forEach((c) => {
@@ -292,16 +302,44 @@ export default function Page() {
     Object.entries(overrides).forEach(([k, v]) => {
       if (v.trim() !== "") base[k] = v.trim();
     });
-    const rows: Array<[string, string]> = [
-      ["Total Contract Value", fmtValue("total_contract_value", base.total_contract_value ?? base.annual_recurring_revenue ?? base.minimum_annual_commitment)],
-      ["Payment Terms", fmtValue("payment_terms_days", base.payment_terms_days)],
-      ["Billing Cycle", fmtValue("billing_cycle", base.billing_cycle)],
-      ["Start Date", fmtValue("effective_date", base.effective_date)],
-      ["End Date", fmtValue("end_date", base.end_date)],
-      ["Renewal Notice", fmtValue("renewal_notice_days", base.renewal_notice_days)],
+    const isPending = (key: string) =>
+      conflictFieldSet.has(key) && !resolved[key];
+    return [
+      {
+        label: "Total Contract Value",
+        value: fmtValue(
+          "total_contract_value",
+          base.total_contract_value ?? base.annual_recurring_revenue ?? base.minimum_annual_commitment
+        ),
+        pending: isPending("total_contract_value"),
+      },
+      {
+        label: "Payment Terms",
+        value: fmtValue("payment_terms_days", base.payment_terms_days),
+        pending: isPending("payment_terms_days"),
+      },
+      {
+        label: "Billing Cycle",
+        value: fmtValue("billing_cycle", base.billing_cycle),
+        pending: isPending("billing_cycle"),
+      },
+      {
+        label: "Start Date",
+        value: fmtValue("effective_date", base.effective_date),
+        pending: isPending("effective_date"),
+      },
+      {
+        label: "End Date",
+        value: fmtValue("end_date", base.end_date),
+        pending: isPending("end_date"),
+      },
+      {
+        label: "Renewal Notice",
+        value: fmtValue("renewal_notice_days", base.renewal_notice_days),
+        pending: isPending("renewal_notice_days"),
+      },
     ];
-    return rows;
-  }, [deal, uiConflicts, choices, overrides]);
+  }, [deal, uiConflicts, choices, overrides, conflictFieldSet, resolved]);
 
   function jumpToConflict(conflictId: string) {
     setSelectedConflictId(conflictId);
@@ -550,10 +588,39 @@ export default function Page() {
                             onAcceptSuggestion={() => {
                               setChoices((prev) => ({ ...prev, [conflict.id]: "high" }));
                               setResolved((prev) => ({ ...prev, [conflict.id]: true }));
+                              setAuditLogs((prev) => [
+                                {
+                                  deal_id: deal.deal_id,
+                                  action: "RESOLVED",
+                                  actor: email.trim() || "finance-reviewer",
+                                  field_name: conflict.fieldName,
+                                  old_value: conflict.options[0].value,
+                                  new_value: conflict.options[1].value,
+                                  note: "Accepted suggested override.",
+                                  created_at: new Date().toISOString(),
+                                },
+                                ...prev,
+                              ]);
                             }}
-                            onConfirm={() =>
-                              setResolved((prev) => ({ ...prev, [conflict.id]: true }))
-                            }
+                            onConfirm={() => {
+                              const picked =
+                                conflict.options.find((o) => o.id === (choices[conflict.id] ?? "high")) ??
+                                conflict.options[1];
+                              setResolved((prev) => ({ ...prev, [conflict.id]: true }));
+                              setAuditLogs((prev) => [
+                                {
+                                  deal_id: deal.deal_id,
+                                  action: "RESOLVED",
+                                  actor: email.trim() || "finance-reviewer",
+                                  field_name: conflict.fieldName,
+                                  old_value: conflict.options[0].value,
+                                  new_value: picked.value,
+                                  note: `Confirmed ${picked.source}.`,
+                                  created_at: new Date().toISOString(),
+                                },
+                                ...prev,
+                              ]);
+                            }}
                             onReopen={() =>
                               setResolved((prev) => ({ ...prev, [conflict.id]: false }))
                             }
