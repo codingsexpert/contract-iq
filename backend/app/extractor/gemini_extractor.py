@@ -217,17 +217,17 @@ class GeminiContractExtractor:
         if primary_model == self.pro_model:
             candidate_models = [
                 self.pro_model,
-                self.flash_model,
-                "gemini-3.5-flash-lite",
                 "gemini-3-flash-preview",
                 "gemini-3.1-flash-lite",
+                self.flash_model,
+                "gemini-3.5-flash-lite",
             ]
         else:
             candidate_models = [
+                "gemini-3.1-flash-lite",
+                "gemini-3-flash-preview",
                 self.flash_model,
                 "gemini-3.5-flash-lite",
-                "gemini-3-flash-preview",
-                "gemini-3.1-flash-lite",
             ]
         # Deduplicate while preserving order
         candidate_models = list(dict.fromkeys(candidate_models))
@@ -284,17 +284,23 @@ class GeminiContractExtractor:
             except Exception as exc:
                 last_exc = exc
                 err_str = str(exc)
-                if any(
-                    tok in err_str.lower()
+                err_lower = err_str.lower()
+                if isinstance(exc, TimeoutError) or any(
+                    tok in err_lower
                     for tok in (
                         "503",
+                        "504",
+                        "502",
+                        "500",
                         "unavailable",
                         "429",
                         "resource_exhausted",
                         "404",
                         "not_found",
                         "timeout",
+                        "timed out",
                         "deadline_exceeded",
+                        "connection",
                     )
                 ):
                     logger.warning("Model %s error (%s); trying fallback.", candidate, err_str[:120])
