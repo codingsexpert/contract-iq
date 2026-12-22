@@ -1,0 +1,34 @@
+{
+  "deal_id": "nexus_conflict",
+  "expected_conflicts": [
+    {
+      "field": "payment_terms_days",
+      "lower_doc": "nexus_conflict_msa.pdf",
+      "lower_value": 45,
+      "higher_doc": "nexus_conflict_order_form.pdf",
+      "higher_value": 15
+    },
+    {
+      "field": "renewal_notice_days",
+      "lower_doc": "nexus_conflict_msa.pdf",
+      "lower_value": 30,
+      "higher_doc": "nexus_conflict_order_form.pdf",
+      "higher_value": 90
+    }
+  ],
+  "expected_math_errors": [],
+  "documents": [
+    "nexus_conflict_msa.pdf",
+    "nexus_conflict_order_form.pdf"
+  ],
+  "effective_terms": {
+    "vendor_name": "OrbitAI Corp.",
+    "customer_name": "Nexus FinTech",
+    "currency": "USD",
+    "billing_cycle": "ANNUAL",
+    "payment_terms_days": 15,
+    "total_contract_value": 60000.0,
+    "auto_renew": true,
+    "renewal_notice_days": 90
+  }
+}

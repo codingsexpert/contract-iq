@@ -53,3 +53,14 @@ def test_repository_gracefully_noops_without_supabase_keys(monkeypatch):
         )
     finally:
         get_settings.cache_clear()
+
+
+def test_scanned_pdf_triggers_real_vision_fallback():
+    from app.parser.pdf_parser import parse_pdf_bytes
+
+    pdf_path = SAMPLE_DIR / "vanguard_scanned_contract.pdf"
+    assert pdf_path.exists()
+    parsed = parse_pdf_bytes(pdf_path.read_bytes(), filename=pdf_path.name)
+    assert parsed.vision_fallback_pages == [1]
+    assert parsed.pages[0].char_count == 0
+    assert parsed.pages[0].needs_vision_fallback is True

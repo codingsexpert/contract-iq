@@ -1,0 +1,22 @@
+{
+  "deal_id": "meridian_eur_quarterly",
+  "expected_conflicts": [],
+  "expected_math_errors": [],
+  "documents": [
+    "meridian_eur_quarterly.pdf"
+  ],
+  "effective_terms": {
+    "vendor_name": "EuroCloud GmbH",
+    "customer_name": "Meridian BioLabs",
+    "effective_date": "2026-07-01",
+    "end_date": "2028-06-30",
+    "term_months": 24,
+    "currency": "EUR",
+    "billing_cycle": "QUARTERLY",
+    "payment_terms_days": 45,
+    "annual_recurring_revenue": 36000.0,
+    "total_contract_value": 72000.0,
+    "auto_renew": true,
+    "renewal_notice_days": 60
+  }
+}

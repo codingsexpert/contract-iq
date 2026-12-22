@@ -407,11 +407,253 @@ def generate_soylent_usage_tiers() -> None:
     )
 
 
+def generate_vanguard_scanned() -> None:
+    """Create a true image-only scanned PDF (zero selectable text) to test Vision fallback."""
+    import io
+
+    import fitz
+    from PIL import Image
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    title, h, b = _styles()
+    # First build a normal text PDF in memory, then rasterize it into an image-only PDF.
+    tmp_path = SAMPLE_DIR / "_tmp_vanguard_text.pdf"
+    SAMPLE_DIR.mkdir(parents=True, exist_ok=True)
+    doc = SimpleDocTemplate(
+        str(tmp_path),
+        pagesize=LETTER,
+        leftMargin=0.75 * inch,
+        rightMargin=0.75 * inch,
+        topMargin=0.75 * inch,
+        bottomMargin=0.75 * inch,
+    )
+    doc.build(
+        [
+            Paragraph("SCANNED ORDER FORM #VG-77", title),
+            Paragraph("Vendor: CloudLedger Inc. | Customer: Vanguard Retail Group", b),
+            Paragraph("Term: June 1, 2026 to May 31, 2027 (12 Months)", b),
+            Paragraph("Billing Cycle: Annual | Payment Terms: Net 30 | Currency: USD", b),
+            Paragraph("1. Pricing Summary", h),
+            Paragraph("Enterprise Billing Suite: 20 seats at $1,500.00 per seat per year.", b),
+            Paragraph("Total Contract Value (TCV): $30,000.00", b),
+            Paragraph("Annual Recurring Revenue (ARR): $30,000.00", b),
+            Paragraph("Auto-Renew: Yes, with 30 days written notice.", b),
+        ]
+    )
+
+    with fitz.open(str(tmp_path)) as pdf:
+        pix = pdf[0].get_pixmap(dpi=130)
+        img = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
+
+    img_buf = io.BytesIO()
+    img.save(img_buf, format="JPEG", quality=82)
+    img_buf.seek(0)
+
+    out_path = SAMPLE_DIR / "vanguard_scanned_contract.pdf"
+    c = canvas.Canvas(str(out_path), pagesize=LETTER)
+    c.drawImage(ImageReader(img_buf), 0, 0, width=LETTER[0], height=LETTER[1])
+    c.showPage()
+    c.save()
+    tmp_path.unlink(missing_ok=True)
+
+    _write_gt(
+        "vanguard_scanned",
+        {
+            "deal_id": "vanguard_scanned",
+            "requires_vision_fallback": True,
+            "expected_conflicts": [],
+            "expected_math_errors": [],
+            "documents": ["vanguard_scanned_contract.pdf"],
+            "effective_terms": {
+                "vendor_name": "CloudLedger Inc.",
+                "customer_name": "Vanguard Retail Group",
+                "effective_date": "2026-06-01",
+                "end_date": "2027-05-31",
+                "term_months": 12,
+                "currency": "USD",
+                "billing_cycle": "ANNUAL",
+                "payment_terms_days": 30,
+                "total_contract_value": 30000.0,
+                "annual_recurring_revenue": 30000.0,
+                "auto_renew": True,
+                "renewal_notice_days": 30,
+            },
+        },
+    )
+
+
+def generate_meridian_eur_quarterly() -> None:
+    title, h, b = _styles()
+    order = [
+        Paragraph("MULTI-YEAR ORDER FORM #MR-2026", title),
+        Paragraph("Vendor: EuroCloud GmbH | Customer: Meridian BioLabs", b),
+        Paragraph("Term: July 1, 2026 to June 30, 2028 (24 Months)", b),
+        Paragraph("Billing Cycle: Quarterly | Payment Terms: Net 45 | Currency: EUR", b),
+        Paragraph("1. Subscription Schedule", h),
+        Spacer(1, 4),
+        _make_table(
+            [
+                ["Description", "Qty", "Unit Price (EUR)", "Billing Cycle", "Annual Amount (EUR)"],
+                ["Meridian Lab Platform", "10", "EUR 3,600.00", "QUARTERLY", "EUR 36,000.00"],
+            ],
+            col_widths=[2.3 * inch, 0.55 * inch, 1.15 * inch, 1.05 * inch, 1.55 * inch],
+        ),
+        Spacer(1, 10),
+        Paragraph("Annual Recurring Revenue (ARR): EUR 36,000.00", b),
+        Paragraph("Total Contract Value (TCV): EUR 72,000.00", b),
+        Paragraph("Auto-Renew: Yes, with 60 days prior written notice.", b),
+    ]
+    _build_pdf("meridian_eur_quarterly.pdf", order)
+
+    _write_gt(
+        "meridian_eur_quarterly",
+        {
+            "deal_id": "meridian_eur_quarterly",
+            "expected_conflicts": [],
+            "expected_math_errors": [],
+            "documents": ["meridian_eur_quarterly.pdf"],
+            "effective_terms": {
+                "vendor_name": "EuroCloud GmbH",
+                "customer_name": "Meridian BioLabs",
+                "effective_date": "2026-07-01",
+                "end_date": "2028-06-30",
+                "term_months": 24,
+                "currency": "EUR",
+                "billing_cycle": "QUARTERLY",
+                "payment_terms_days": 45,
+                "annual_recurring_revenue": 36000.0,
+                "total_contract_value": 72000.0,
+                "auto_renew": True,
+                "renewal_notice_days": 60,
+            },
+        },
+    )
+
+
+def generate_nexus_conflict() -> None:
+    title, h, b = _styles()
+    msa = [
+        Paragraph("MASTER SERVICES AGREEMENT", title),
+        Paragraph("Vendor: OrbitAI Corp. | Customer: Nexus FinTech", b),
+        Paragraph("Effective Date: August 1, 2026", b),
+        Paragraph("1. Payment and Renewal Terms", h),
+        Paragraph(
+            "Undisputed invoices are payable Net 45 in USD. Either party may prevent automatic "
+            "renewal with thirty (30) days prior written notice.",
+            b,
+        ),
+    ]
+    _build_pdf("nexus_conflict_msa.pdf", msa)
+
+    order = [
+        Paragraph("ORDER FORM #NX-88", title),
+        Paragraph("Vendor: OrbitAI Corp. | Customer: Nexus FinTech", b),
+        Paragraph("Term: August 1, 2026 to July 31, 2027 (12 Months)", b),
+        Paragraph("Billing Cycle: Annual | Payment Terms: Net 15 | Currency: USD", b),
+        Paragraph("Total Contract Value (TCV): $60,000.00", b),
+        Paragraph("Auto-Renew: Yes, with ninety (90) days prior written notice.", b),
+    ]
+    _build_pdf("nexus_conflict_order_form.pdf", order)
+
+    _write_gt(
+        "nexus_conflict",
+        {
+            "deal_id": "nexus_conflict",
+            "expected_conflicts": [
+                {
+                    "field": "payment_terms_days",
+                    "lower_doc": "nexus_conflict_msa.pdf",
+                    "lower_value": 45,
+                    "higher_doc": "nexus_conflict_order_form.pdf",
+                    "higher_value": 15,
+                },
+                {
+                    "field": "renewal_notice_days",
+                    "lower_doc": "nexus_conflict_msa.pdf",
+                    "lower_value": 30,
+                    "higher_doc": "nexus_conflict_order_form.pdf",
+                    "higher_value": 90,
+                },
+            ],
+            "expected_math_errors": [],
+            "documents": ["nexus_conflict_msa.pdf", "nexus_conflict_order_form.pdf"],
+            "effective_terms": {
+                "vendor_name": "OrbitAI Corp.",
+                "customer_name": "Nexus FinTech",
+                "currency": "USD",
+                "billing_cycle": "ANNUAL",
+                "payment_terms_days": 15,
+                "total_contract_value": 60000.0,
+                "auto_renew": True,
+                "renewal_notice_days": 90,
+            },
+        },
+    )
+
+
+def generate_zenith_qty_error() -> None:
+    title, h, b = _styles()
+    order = [
+        Paragraph("ORDER FORM #ZN-303", title),
+        Paragraph("Vendor: PulseOps Inc. | Customer: Zenith Logistics", b),
+        Paragraph("Term: September 1, 2026 to August 31, 2027 (12 Months)", b),
+        Paragraph("Billing Cycle: Annual | Payment Terms: Net 30 | Currency: USD", b),
+        Paragraph("1. Pricing Table", h),
+        Spacer(1, 4),
+        _make_table(
+            [
+                ["Description", "Qty", "Unit Price (USD)", "Billing Cycle", "Annual Amount (USD)"],
+                ["Ops Automation Nodes", "10", "$2,500.00", "ANNUAL", "$22,000.00"],
+            ],
+            col_widths=[2.3 * inch, 0.55 * inch, 1.15 * inch, 1.05 * inch, 1.55 * inch],
+        ),
+        Spacer(1, 10),
+        Paragraph("Annual Recurring Revenue (ARR): $22,000.00", b),
+        Paragraph("Total Contract Value (TCV): $22,000.00", b),
+        Paragraph("Auto-Renew: No.", b),
+    ]
+    _build_pdf("zenith_qty_error.pdf", order)
+
+    _write_gt(
+        "zenith_qty_error",
+        {
+            "deal_id": "zenith_qty_error",
+            "expected_conflicts": [],
+            "expected_math_errors": [
+                {
+                    "rule": "line_item_qty_times_price",
+                    "expected": 25000.0,
+                    "actual": 22000.0,
+                }
+            ],
+            "documents": ["zenith_qty_error.pdf"],
+            "effective_terms": {
+                "vendor_name": "PulseOps Inc.",
+                "customer_name": "Zenith Logistics",
+                "effective_date": "2026-09-01",
+                "end_date": "2027-08-31",
+                "term_months": 12,
+                "currency": "USD",
+                "billing_cycle": "ANNUAL",
+                "payment_terms_days": 30,
+                "annual_recurring_revenue": 22000.0,
+                "total_contract_value": 22000.0,
+                "auto_renew": False,
+            },
+        },
+    )
+
+
 def main() -> None:
     generate_acme_clean()
     generate_globex_conflict()
     generate_initech_math_mismatch()
     generate_soylent_usage_tiers()
+    generate_vanguard_scanned()
+    generate_meridian_eur_quarterly()
+    generate_nexus_conflict()
+    generate_zenith_qty_error()
     print(f"Generated synthetic PDFs in: {SAMPLE_DIR}")
     print(f"Generated ground-truth JSON in: {GT_DIR}")
 

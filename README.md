@@ -6,7 +6,7 @@ ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **
 
 ## Live Demo
 
-- **Web App (Vercel):** https://frontend-ebon-delta-k1krk5bh1x.vercel.app
+- **Web App (Vercel):** https://contractiq-billing.vercel.app
 - **API & Swagger Docs (GCP Cloud Run, scale-to-zero):** https://contractiq-api-1070451081350.us-central1.run.app/docs
 
 ---

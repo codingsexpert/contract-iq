@@ -1,0 +1,23 @@
+{
+  "deal_id": "vanguard_scanned",
+  "requires_vision_fallback": true,
+  "expected_conflicts": [],
+  "expected_math_errors": [],
+  "documents": [
+    "vanguard_scanned_contract.pdf"
+  ],
+  "effective_terms": {
+    "vendor_name": "CloudLedger Inc.",
+    "customer_name": "Vanguard Retail Group",
+    "effective_date": "2026-06-01",
+    "end_date": "2027-05-31",
+    "term_months": 12,
+    "currency": "USD",
+    "billing_cycle": "ANNUAL",
+    "payment_terms_days": 30,
+    "total_contract_value": 30000.0,
+    "annual_recurring_revenue": 30000.0,
+    "auto_renew": true,
+    "renewal_notice_days": 30
+  }
+}

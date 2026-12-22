@@ -1,0 +1,27 @@
+{
+  "deal_id": "zenith_qty_error",
+  "expected_conflicts": [],
+  "expected_math_errors": [
+    {
+      "rule": "line_item_qty_times_price",
+      "expected": 25000.0,
+      "actual": 22000.0
+    }
+  ],
+  "documents": [
+    "zenith_qty_error.pdf"
+  ],
+  "effective_terms": {
+    "vendor_name": "PulseOps Inc.",
+    "customer_name": "Zenith Logistics",
+    "effective_date": "2026-09-01",
+    "end_date": "2027-08-31",
+    "term_months": 12,
+    "currency": "USD",
+    "billing_cycle": "ANNUAL",
+    "payment_terms_days": 30,
+    "annual_recurring_revenue": 22000.0,
+    "total_contract_value": 22000.0,
+    "auto_renew": false
+  }
+}
