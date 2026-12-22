@@ -28,7 +28,7 @@ ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **
 ## Key Features
 
 - **Hybrid PDF Parsing (`PyMuPDF` + Gemini Vision Fallback):** Extracts layout text blocks, structured pricing tables, and normalized `[0..1]` bounding boxes; automatically flags image-only/scanned pages or malformed tables for Vision fallback.
-- **Parallel Multi-Document Extraction:** `ThreadPoolExecutor` parses and extracts MSAs, Order Forms, and Amendments concurrently using Gemini Flash/Pro with a reused client, `15s` per-attempt timeout, and automatic model failover.
+- **Parallel Multi-Document Extraction:** `ThreadPoolExecutor` parses and extracts MSAs, Order Forms, and Amendments concurrently using Gemini (`gemini-3.1-flash-lite` / `gemini-3-flash-preview`) with a reused client, `15s` per-attempt timeout, and automatic failover across timeouts and transient errors (`~7.5s` live upload end-to-end).
 - **Deterministic Quote-to-BBox Grounding:** LLMs return exact verbatim quotes only; PyMuPDF `page.search_for()` maps them to tight phrase-level coordinates so reviewers see crisp `mix-blend-multiply` highlights without obscuring text.
 - **Legal Precedence & Conflict Engine:** Pure-Python validator enforces `MSA < ORDER_FORM < AMENDMENT`, detects cross-document overrides, catches line-item math discrepancies (`qty × unit_price`, `sum(line_items) == ARR/TCV`), checks date sanity, and gates low-confidence fields (`< 0.80`).
 - **Stateful LangGraph HITL Workflow:** Bounded self-correction retry (`max 1`) followed by `interrupt()` human review, supporting option selection, **custom manual overrides**, and **idempotent** approval/rejection (zero duplicate audit rows).
@@ -62,7 +62,7 @@ flowchart TD
 | **Backend API** | FastAPI, Python 3.13, `uvicorn` (GCP Cloud Run via Buildpacks — no Docker) |
 | **Orchestration** | LangGraph (parallel execution, bounded retry loop, HITL `interrupt()`) |
 | **PDF Parsing** | PyMuPDF (`pymupdf`) + Gemini Vision fallback |
-| **AI Extraction** | Gemini API (`gemini-3-flash-preview` / `gemini-3.1-pro-preview` + fallback chain) & Pydantic v2 |
+| **AI Extraction** | Gemini API (`gemini-3.1-flash-lite` / `gemini-3-flash-preview` + fallback chain) & Pydantic v2 |
 | **Persistence** | Supabase PostgreSQL (RLS enabled) via non-blocking async REST worker |
 | **Observability** | Langfuse Cloud (latency, token usage, fallback & injection metadata) |
 | **Evaluation & CI** | Custom Python eval runner, `pytest` (27 passing), GitHub Actions CI |
