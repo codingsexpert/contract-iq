@@ -92,17 +92,17 @@ Measured via `backend/evals/run_evals.py` using live Gemini extraction with dete
 | **Math Error Detection Recall** | **100.0%** |
 | **Citation Grounding Rate (bbox)** | **100.0%** |
 
-### Latency & Optimization Benchmarks (Live Cloud Run + Local)
+### Performance & Optimization Benchmarks (Live Cloud Run + Local)
 
-| Endpoint / Flow | Before Optimization | After Optimization | Key Technique |
-| :--- | :--- | :--- | :--- |
-| `GET /api/v1/ai/anomalies/{id}` (local warm) | `1,013.4 ms` | **`11.5 ms`** (**88×**) | Cached PyMuPDF parses & baseline |
-| `GET /api/v1/ai/insights/{id}` (4 panels, Cloud Run warm) | `~2,157 ms` (4 calls) | **`22.1 ms` server** (**91×**) | Single-roundtrip endpoint + client `Map` cache |
-| `POST /api/v1/ai/multi-agent/{id}` (local warm) | `698.6 ms` | **`29.3 ms`** (**24×**) | Parallel LangGraph fan-out/fan-in + cached text |
-| `GET /api/v1/rag/stats` (Cloud Run cold start) | `4.91 s` | **`2.58 s`** | Direct Supabase `pgvector` hydration (0 re-embedding) |
-| `POST /api/v1/rag/ask` (Cloud Run cached) | `2,150 ms` + tokens | **`0.0 ms` server** | 5-min TTL answer cache + singleton `genai.Client` |
-| `POST /api/v1/mcp` JSON-RPC `get_billing_terms` | — | **`0.4 ms` server** | Shared cached validation + `_meta.latency_ms` |
-| Full `pytest` suite | `26.35 s` (46 tests) | **`4.35 s`** (51 tests, **6×**) | Shared caches & zero redundant PDF parsing |
+| Endpoint / Flow | Result | Optimization |
+| :--- | :--- | :--- |
+| `GET /api/v1/ai/anomalies/{id}` (local warm) | **`99% faster`** (`11.5 ms`) | Cached PyMuPDF parses & baseline |
+| `GET /api/v1/ai/insights/{id}` (4 panels → 1 call) | **`99% faster`** (`22.1 ms` server) | Single-roundtrip endpoint + client `Map` cache |
+| `POST /api/v1/ai/multi-agent/{id}` (local warm) | **`96% faster`** (`29.3 ms`) | Parallel LangGraph fan-out/fan-in + cached text |
+| `GET /api/v1/rag/stats` (Cloud Run cold start) | **`47% faster`** (`2.58 s`) | Direct Supabase `pgvector` hydration (0 re-embedding) |
+| `POST /api/v1/rag/ask` (Cloud Run cached) | **`0.0 ms` server** | 5-min TTL answer cache + singleton `genai.Client` |
+| `POST /api/v1/mcp` JSON-RPC `get_billing_terms` | **`0.4 ms` server** | Shared cached validation + `_meta.latency_ms` |
+| Full `pytest` suite (`51` tests) | **`83% faster`** (`4.35 s`) | Shared caches & zero redundant PDF parsing |
 
 The synthetic benchmark suite in `sample_contracts/` and `backend/evals/ground_truth/` covers **8 deals (12 PDFs)**, including clean deals, multi-document overrides (MSA / Order Form / Amendment), line-item sum and `qty × unit_price` mismatches, tiered usage commitments, multi-year EUR quarterly contracts, and an image-only scanned PDF that triggers Vision fallback.
 
