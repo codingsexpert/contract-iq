@@ -172,7 +172,7 @@ export function PdfEvidenceViewer({
       <div className="flex flex-1 flex-col items-center overflow-auto bg-slate-100/80 p-4">
         {pageImageUrl && !imgError ? (
           <div
-            className="relative overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm transition-all duration-150"
+            className="relative shrink-0 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm transition-all duration-150"
             style={{
               width: `${Math.round((680 * zoom) / 100)}px`,
               maxWidth: zoom === 100 ? "100%" : "none",
