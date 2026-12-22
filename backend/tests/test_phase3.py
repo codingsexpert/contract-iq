@@ -77,3 +77,17 @@ def test_sample_approve_with_override_and_audit_log():
     assert "ANALYZE" in actions
     assert "EDIT" in actions
     assert "APPROVE" in actions
+    initial_count = len(actions)
+
+    # Repeating the exact same approval must be idempotent (no duplicate audit rows).
+    dup = client.post(
+        "/api/v1/samples/acme_clean/decision",
+        json={
+            "action": "APPROVE",
+            "approved_by": "mukesh",
+            "overrides": {"payment_terms_days": 45},
+        },
+    )
+    assert dup.status_code == 200
+    audit_after = client.get("/api/v1/deals/acme_clean/audit")
+    assert len(audit_after.json()) == initial_count

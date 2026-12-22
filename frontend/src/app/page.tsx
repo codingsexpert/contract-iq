@@ -117,6 +117,7 @@ export default function Page() {
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [email, setEmail] = useState("mukesh@finance.com");
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
+  const [approvedSnapshot, setApprovedSnapshot] = useState<string | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -139,6 +140,7 @@ export default function Page() {
       setHighlight(null);
       setHighlightLabel(null);
       setOverrides({});
+      setApprovedSnapshot(null);
       setActiveTab("terms");
       try {
         const resp = await fetch(`${API_URL}/api/v1/samples/${encodeURIComponent(dealId)}/load`, {
@@ -371,28 +373,44 @@ export default function Page() {
     setResolved(nextResolved);
   }
 
-  async function submitDecision(action: "APPROVE" | "REJECT") {
-    if (!deal) return;
-    setLoading(true);
-    setError(null);
-
-    const payloadOverrides: Record<string, unknown> = {};
+  const currentPayloadOverrides = useMemo(() => {
+    const out: Record<string, unknown> = {};
     uiConflicts.forEach((c) => {
       if (choices[c.id] !== "custom") {
         const opt = c.options.find((o) => o.id === choices[c.id]) ?? c.options[1];
-        payloadOverrides[c.fieldName] = opt.rawValue;
+        out[c.fieldName] = opt.rawValue;
       }
     });
     Object.entries(overrides).forEach(([k, raw]) => {
       if (raw.trim() === "") return;
       if (raw.toLowerCase() === "true" || raw.toLowerCase() === "false") {
-        payloadOverrides[k] = raw.toLowerCase() === "true";
+        out[k] = raw.toLowerCase() === "true";
       } else if (!Number.isNaN(Number(raw)) && k !== "effective_date" && k !== "end_date") {
-        payloadOverrides[k] = Number(raw);
+        out[k] = Number(raw);
       } else {
-        payloadOverrides[k] = raw.trim();
+        out[k] = raw.trim();
       }
     });
+    return out;
+  }, [uiConflicts, choices, overrides]);
+
+  const currentSnapshot = useMemo(
+    () => JSON.stringify(currentPayloadOverrides),
+    [currentPayloadOverrides]
+  );
+
+  const isAlreadyApproved =
+    deal?.status === "APPROVED" && approvedSnapshot === currentSnapshot;
+  const isAlreadyRejected = deal?.status === "REJECTED";
+
+  async function submitDecision(action: "APPROVE" | "REJECT") {
+    if (!deal || loading) return;
+    if (action === "APPROVE" && isAlreadyApproved) return;
+    if (action === "REJECT" && isAlreadyRejected) return;
+    setLoading(true);
+    setError(null);
+
+    const payloadOverrides = currentPayloadOverrides;
 
     const endpoint = isSampleDeal
       ? `${API_URL}/api/v1/samples/${encodeURIComponent(deal.deal_id)}/decision`
@@ -411,7 +429,13 @@ export default function Page() {
       if (!resp.ok) throw new Error(`Decision failed (${resp.status})`);
       const updated: DealAnalysisResponse = await resp.json();
       setDeal(updated);
-      notify(action === "APPROVE" ? "Billing plan generated!" : "Deal rejected.");
+      if (action === "APPROVE") {
+        setApprovedSnapshot(currentSnapshot);
+        notify("Billing plan generated!");
+      } else {
+        setApprovedSnapshot(null);
+        notify("Deal rejected.");
+      }
       if (isSampleDeal) await refreshAudit(deal.deal_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Decision failed.");
@@ -846,7 +870,13 @@ export default function Page() {
 
               <div className="stickyFooter">
                 <span className="footerProgress">
-                  {allResolved
+                  {isAlreadyApproved
+                    ? `Approved by ${deal.billing_config?.approved_by ?? email}`
+                    : isAlreadyRejected
+                    ? "Deal rejected"
+                    : deal.status === "APPROVED"
+                    ? "Changes detected — re-approve to update billing plan"
+                    : allResolved
                     ? "All conflicts resolved"
                     : `Resolve ${uiConflicts.length - resolvedCount} more to approve`}
                 </span>
@@ -854,22 +884,37 @@ export default function Page() {
                   className="emailInput"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
+                  disabled={isAlreadyApproved}
                   aria-label="Approver email"
                 />
                 <button
                   className="ghostBtn"
-                  disabled={loading}
+                  disabled={loading || isAlreadyRejected}
                   onClick={() => void submitDecision("REJECT")}
                 >
-                  Reject
+                  {isAlreadyRejected ? "Rejected" : "Reject"}
                 </button>
                 <button
                   className="primaryBtn"
-                  disabled={loading || !allResolved}
+                  disabled={loading || !allResolved || isAlreadyApproved}
                   onClick={() => void submitDecision("APPROVE")}
-                  title={allResolved ? "Approve and generate" : "Resolve all conflicts first"}
+                  title={
+                    isAlreadyApproved
+                      ? "Already approved — edit a term to re-approve"
+                      : allResolved
+                      ? "Approve and generate"
+                      : "Resolve all conflicts first"
+                  }
                 >
-                  Approve &amp; Generate
+                  {isAlreadyApproved ? (
+                    <>
+                      <CheckIcon size={14} /> Approved
+                    </>
+                  ) : deal.status === "APPROVED" ? (
+                    "Re-Approve Changes"
+                  ) : (
+                    "Approve & Generate"
+                  )}
                 </button>
               </div>
             </section>

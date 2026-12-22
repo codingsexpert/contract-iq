@@ -421,10 +421,43 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
         _DEAL_STORE[deal_id] = entry
 
     validation: ValidationReport = entry["validation"]
+    new_overrides = payload.overrides or {}
+    last_overrides = entry.get("last_overrides")
 
+    # Idempotency guard: if the deal is already in the exact same terminal state
+    # with identical overrides, return immediately without duplicating audit entries.
+    if (
+        payload.action == "APPROVE"
+        and entry["status"] == "APPROVED"
+        and last_overrides == new_overrides
+    ):
+        return DealAnalysisResponse(
+            thread_id=deal_id,
+            deal_id=deal_id,
+            status=entry["status"],
+            retry_count=0,
+            models_used=["pymupdf-grounded-demo"],
+            documents=entry["documents"],
+            validation=validation,
+            billing_config=entry["billing_config"],
+        )
+
+    if payload.action == "REJECT" and entry["status"] == "REJECTED":
+        return DealAnalysisResponse(
+            thread_id=deal_id,
+            deal_id=deal_id,
+            status=entry["status"],
+            retry_count=0,
+            models_used=["pymupdf-grounded-demo"],
+            documents=entry["documents"],
+            validation=validation,
+            billing_config=entry["billing_config"],
+        )
+
+    previous_terms = {**validation.resolved_terms, **(last_overrides or {})}
     if payload.overrides:
         for k, new_val in payload.overrides.items():
-            old_val = validation.resolved_terms.get(k)
+            old_val = previous_terms.get(k)
             if old_val != new_val:
                 _record_audit(
                     deal_id=deal_id,
@@ -439,6 +472,7 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
     if payload.action == "REJECT":
         entry["status"] = "REJECTED"
         entry["billing_config"] = None
+        entry["last_overrides"] = {}
         _record_audit(
             deal_id=deal_id,
             action="REJECT",
@@ -455,6 +489,7 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
         )
         entry["status"] = "APPROVED"
         entry["billing_config"] = billing_cfg
+        entry["last_overrides"] = dict(new_overrides)
         _record_audit(
             deal_id=deal_id,
             action="APPROVE",
