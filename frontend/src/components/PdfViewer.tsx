@@ -93,23 +93,36 @@ export default function PdfViewer({
         {rankedDocs.map((doc) => {
           const active = doc.source_doc_id === activeFilename;
           const rank = RANK_ORDER[doc.doc_type] ?? 3;
+          const title =
+            doc.doc_type === "AMENDMENT"
+              ? "Amendment"
+              : doc.doc_type === "ORDER_FORM"
+              ? "Order Form"
+              : doc.doc_type === "MSA"
+              ? "MSA"
+              : "Document";
+          const roleTag =
+            doc.doc_type === "AMENDMENT"
+              ? "Highest"
+              : doc.doc_type === "ORDER_FORM"
+              ? "Overrides MSA"
+              : doc.doc_type === "MSA"
+              ? "Base"
+              : "";
           return (
             <button
               key={doc.source_doc_id}
+              title={doc.source_doc_id}
               className={active ? "docTab active" : "docTab"}
               onClick={() => onSelectDocument(doc.source_doc_id)}
             >
               <span className="docRank">{rank}</span>
               <span className="docTabText">
-                <span className="docFile">{doc.source_doc_id}</span>
-                <span className="docType">
-                  {doc.doc_type.replace("_", " ")}
-                  {doc.doc_type === "AMENDMENT"
-                    ? " · Highest"
-                    : doc.doc_type === "MSA"
-                    ? " · Base"
-                    : ""}
+                <span className="docFile">
+                  {title}
+                  {roleTag && <span className="docRoleTag">{roleTag}</span>}
                 </span>
+                <span className="docType">{doc.source_doc_id}</span>
               </span>
             </button>
           );
