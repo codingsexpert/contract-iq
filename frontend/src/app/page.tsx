@@ -3,14 +3,14 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   Clipboard,
-  ClipboardCheck,
   FileSearch,
   History,
+  ListChecks,
   ReceiptText,
   ShieldAlert,
-  Sparkles,
   Upload,
   XCircle,
 } from "lucide-react";
@@ -42,19 +42,12 @@ const TERM_KEYS = [
   "renewal_notice_days",
 ] as const;
 
-const TAG_STYLE: Record<string, string> = {
-  CLEAN: "border-emerald-500/40 bg-emerald-500/10 text-emerald-300",
-  CONFLICT: "border-amber-500/40 bg-amber-500/10 text-amber-300",
-  MATH_ERROR: "border-rose-500/40 bg-rose-500/10 text-rose-300",
-  USAGE_BASED: "border-cyan-500/40 bg-cyan-500/10 text-cyan-300",
-};
-
 const FIELD_STATUS_STYLE: Record<string, string> = {
-  VALID: "border-emerald-500/30 bg-emerald-500/10 text-emerald-300",
-  CONFLICT: "border-amber-500/40 bg-amber-500/15 text-amber-300",
-  LOW_CONFIDENCE: "border-orange-500/40 bg-orange-500/15 text-orange-300",
-  MISSING: "border-rose-500/40 bg-rose-500/15 text-rose-300",
-  HUMAN_OVERRIDDEN: "border-indigo-500/40 bg-indigo-500/15 text-indigo-300",
+  VALID: "border-slate-200 bg-slate-100 text-slate-700",
+  CONFLICT: "border-amber-300 bg-amber-50 text-amber-800",
+  LOW_CONFIDENCE: "border-amber-200 bg-amber-50 text-amber-700",
+  MISSING: "border-rose-200 bg-rose-50 text-rose-700",
+  HUMAN_OVERRIDDEN: "border-slate-300 bg-slate-200 text-slate-800",
 };
 
 interface TermRow {
@@ -104,7 +97,7 @@ export default function ContractIQDashboard() {
         setAuditLogs(await r.json());
       }
     } catch {
-      // ignore audit fetch hiccups
+      // ignore transient audit fetch error
     }
   }
 
@@ -246,26 +239,20 @@ export default function ContractIQDashboard() {
   }, [deal]);
 
   const riskScore = deal?.validation.risk_score ?? 0;
-  const riskColor =
-    riskScore >= 0.5
-      ? "text-rose-300 border-rose-500/40 bg-rose-500/10"
-      : riskScore > 0
-      ? "text-amber-300 border-amber-500/40 bg-amber-500/10"
-      : "text-emerald-300 border-emerald-500/40 bg-emerald-500/10";
 
   return (
-    <div className="min-h-screen flex flex-col">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
       {/* Top Navbar */}
-      <header className="sticky top-0 z-20 border-b border-slate-800 bg-slate-950/90 backdrop-blur px-5 py-3">
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-5 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400/15 border border-amber-400/40 text-amber-300">
-              <FileSearch className="h-4.5 w-4.5" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-900 bg-slate-900 text-white">
+              <FileSearch className="h-4 w-4" />
             </div>
             <div>
-              <h1 className="text-sm font-semibold tracking-tight text-white">ContractIQ</h1>
-              <p className="text-[11px] text-slate-400">
-                AI Contract-to-Billing Intelligence · HITL Review Console
+              <h1 className="text-sm font-semibold tracking-tight text-slate-900">ContractIQ</h1>
+              <p className="text-[11px] text-slate-500">
+                Contract-to-Billing Intelligence · Review Console
               </p>
             </div>
           </div>
@@ -280,14 +267,18 @@ export default function ContractIQDashboard() {
                   onClick={() => void loadSample(s.deal_id)}
                   className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
                     active
-                      ? "border-amber-400 bg-amber-400/15 text-amber-200"
-                      : "border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700"
+                      ? "border-slate-900 bg-slate-900 text-white"
+                      : "border-slate-200 bg-white text-slate-700 hover:border-slate-300 hover:bg-slate-50"
                   }`}
                   title={s.summary}
                 >
                   <span>{s.title}</span>
-                  <span className={`rounded border px-1 py-0.2 text-[9px] ${TAG_STYLE[s.tag] ?? ""}`}>
-                    {s.tag}
+                  <span
+                    className={`rounded px-1 py-0.5 text-[9px] font-medium uppercase ${
+                      active ? "bg-white/15 text-slate-200" : "bg-slate-100 text-slate-500"
+                    }`}
+                  >
+                    {s.tag.replace("_", " ")}
                   </span>
                 </button>
               );
@@ -303,7 +294,7 @@ export default function ContractIQDashboard() {
             />
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="ml-1 flex items-center gap-1.5 rounded-lg border border-indigo-400/50 bg-indigo-500/20 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/30 transition"
+              className="ml-1 flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 transition hover:bg-slate-100"
             >
               <Upload className="h-3.5 w-3.5" />
               Upload PDFs
@@ -314,8 +305,9 @@ export default function ContractIQDashboard() {
 
       {error && (
         <div className="mx-auto mt-3 w-full max-w-[1600px] px-5">
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-200">
-            {error}
+          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+            <ShieldAlert className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
           </div>
         </div>
       )}
@@ -323,7 +315,7 @@ export default function ContractIQDashboard() {
       {/* Main Split Workspace */}
       <main className="mx-auto grid w-full max-w-[1600px] flex-1 grid-cols-1 gap-4 p-5 lg:grid-cols-12">
         {/* Left: PDF Viewer with Normalized BBox Highlights */}
-        <section className="lg:col-span-6 h-[calc(100vh-110px)] min-h-[540px]">
+        <section className="h-[calc(100vh-110px)] min-h-[540px] lg:col-span-6">
           <PdfEvidenceViewer
             apiUrl={API_URL}
             dealId={deal?.deal_id ?? ""}
@@ -341,27 +333,45 @@ export default function ContractIQDashboard() {
         </section>
 
         {/* Right: Validation, Extracted Terms, Billing Config & Audit */}
-        <section className="lg:col-span-6 flex h-[calc(100vh-110px)] min-h-[540px] flex-col rounded-xl border border-slate-800 bg-slate-950/70 overflow-hidden">
+        <section className="flex h-[calc(100vh-110px)] min-h-[540px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-6">
           {/* Summary Strip */}
           {deal && (
-            <div className="grid grid-cols-4 gap-2 border-b border-slate-800 bg-slate-900/60 p-3">
-              <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Status</div>
-                <div className="mt-0.5 text-xs font-semibold text-white">{deal.status}</div>
+            <div className="grid grid-cols-4 gap-2 border-b border-slate-200 bg-slate-50 p-3">
+              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                  Status
+                </div>
+                <div className="mt-0.5 text-xs font-semibold text-slate-900">{deal.status}</div>
               </div>
-              <div className={`rounded-lg border px-3 py-2 ${riskColor}`}>
-                <div className="text-[10px] uppercase tracking-wider opacity-80">Risk Score</div>
-                <div className="mt-0.5 text-xs font-semibold">{riskScore.toFixed(2)}</div>
+              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                  Risk Score
+                </div>
+                <div
+                  className={`mt-0.5 text-xs font-semibold ${
+                    riskScore >= 0.5
+                      ? "text-rose-700"
+                      : riskScore > 0
+                      ? "text-amber-700"
+                      : "text-emerald-700"
+                  }`}
+                >
+                  {riskScore.toFixed(2)}
+                </div>
               </div>
-              <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Conflicts</div>
-                <div className="mt-0.5 text-xs font-semibold text-amber-300">
+              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                  Conflicts
+                </div>
+                <div className="mt-0.5 text-xs font-semibold text-slate-900">
                   {deal.validation.conflicts.length}
                 </div>
               </div>
-              <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Math / Issues</div>
-                <div className="mt-0.5 text-xs font-semibold text-rose-300">
+              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+                  Issues
+                </div>
+                <div className="mt-0.5 text-xs font-semibold text-slate-900">
                   {deal.validation.issues.length}
                 </div>
               </div>
@@ -369,9 +379,9 @@ export default function ContractIQDashboard() {
           )}
 
           {/* Right Panel Tabs */}
-          <div className="flex items-center gap-1 border-b border-slate-800 bg-slate-900/40 px-3 pt-2">
+          <div className="flex items-center gap-1 border-b border-slate-200 bg-slate-50 px-3 pt-2">
             {[
-              { id: "terms", label: "Extracted Terms", icon: Sparkles },
+              { id: "terms", label: "Extracted Terms", icon: ListChecks },
               { id: "billing", label: "Billing Schedule", icon: ReceiptText },
               { id: "stripe", label: "Stripe JSON", icon: Clipboard },
               { id: "audit", label: `Audit Log (${auditLogs.length})`, icon: History },
@@ -384,8 +394,8 @@ export default function ContractIQDashboard() {
                   onClick={() => setRightTab(tab.id as typeof rightTab)}
                   className={`flex items-center gap-1.5 rounded-t-lg border-x border-t px-3 py-2 text-xs font-medium transition ${
                     active
-                      ? "border-slate-700 bg-slate-950 text-amber-200"
-                      : "border-transparent text-slate-400 hover:text-slate-200"
+                      ? "border-slate-200 bg-white text-slate-900"
+                      : "border-transparent text-slate-500 hover:text-slate-800"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -396,9 +406,9 @@ export default function ContractIQDashboard() {
           </div>
 
           {/* Scrollable Tab Content */}
-          <div className="flex-1 overflow-auto p-4 space-y-4">
+          <div className="flex-1 space-y-4 overflow-auto p-4">
             {loading && (
-              <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-6 text-center text-xs text-slate-400">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
                 Processing contract documents...
               </div>
             )}
@@ -407,30 +417,34 @@ export default function ContractIQDashboard() {
               <>
                 {/* Conflicts Banner */}
                 {deal.validation.conflicts.length > 0 && (
-                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-200">
-                      <AlertTriangle className="h-4 w-4" />
-                      Cross-Document Conflicts Detected ({deal.validation.conflicts.length})
+                  <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
+                      <AlertTriangle className="h-4 w-4 text-amber-700" />
+                      Cross-Document Conflicts ({deal.validation.conflicts.length})
                     </div>
                     {deal.validation.conflicts.map((c, idx) => (
                       <button
                         key={`${c.field_name}-${idx}`}
                         onClick={() => {
-                          const targetDoc = deal.documents.find((d) => d.source_doc_id === c.higher_doc_id);
+                          const targetDoc = deal.documents.find(
+                            (d) => d.source_doc_id === c.higher_doc_id
+                          );
                           const fld = targetDoc?.[c.field_name as keyof typeof targetDoc] as
                             | ExtractedField
                             | undefined;
                           if (fld?.evidence) jumpToEvidence(fld.evidence);
                         }}
-                        className="w-full rounded-lg border border-amber-500/30 bg-slate-950/60 p-2.5 text-left text-xs hover:border-amber-400 transition"
+                        className="w-full rounded-lg border border-amber-200 bg-white p-2.5 text-left text-xs transition hover:border-amber-400"
                       >
                         <div className="flex items-center justify-between">
-                          <span className="font-mono font-semibold text-amber-200">{c.field_name}</span>
-                          <span className="text-[10px] text-amber-300/90">
+                          <span className="font-mono font-semibold text-slate-900">
+                            {c.field_name}
+                          </span>
+                          <span className="text-[11px] font-medium text-amber-800">
                             Recommended: {String(c.recommended_value)}
                           </span>
                         </div>
-                        <p className="mt-1 text-[11px] text-slate-300">{c.note}</p>
+                        <p className="mt-1 text-[11px] text-slate-600">{c.note}</p>
                       </button>
                     ))}
                   </div>
@@ -438,17 +452,19 @@ export default function ContractIQDashboard() {
 
                 {/* Validation Errors Banner */}
                 {deal.validation.issues.length > 0 && (
-                  <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 space-y-1.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-rose-200">
-                      <ShieldAlert className="h-4 w-4" />
-                      Deterministic Validation Issues ({deal.validation.issues.length})
+                  <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-rose-900">
+                      <ShieldAlert className="h-4 w-4 text-rose-700" />
+                      Validation Issues ({deal.validation.issues.length})
                     </div>
                     {deal.validation.issues.map((issue, idx) => (
                       <div
                         key={`${issue.rule}-${idx}`}
-                        className="rounded-lg border border-rose-500/25 bg-slate-950/60 p-2 text-[11px] text-rose-100"
+                        className="rounded-lg border border-rose-200 bg-white p-2 text-[11px] text-slate-700"
                       >
-                        <span className="font-mono font-semibold text-rose-300">[{issue.severity}]</span>{" "}
+                        <span className="font-mono font-semibold text-rose-700">
+                          [{issue.severity}]
+                        </span>{" "}
                         {issue.message}
                       </div>
                     ))}
@@ -469,13 +485,13 @@ export default function ContractIQDashboard() {
                         onClick={() => jumpToEvidence(f.evidence)}
                         className={`cursor-pointer rounded-lg border p-3 transition ${
                           isSelected
-                            ? "border-amber-400/70 bg-amber-400/10"
-                            : "border-slate-800 bg-slate-900/50 hover:border-slate-700"
+                            ? "border-slate-900 bg-slate-50"
+                            : "border-slate-200 bg-white hover:border-slate-300"
                         }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-semibold text-slate-200">
+                            <span className="font-mono text-xs font-medium text-slate-800">
                               {f.field_name}
                             </span>
                             <span
@@ -483,17 +499,17 @@ export default function ContractIQDashboard() {
                                 FIELD_STATUS_STYLE[f.status] ?? FIELD_STATUS_STYLE.VALID
                               }`}
                             >
-                              {f.status}
+                              {f.status.replace("_", " ")}
                             </span>
                           </div>
-                          <span className="text-[10px] font-mono text-slate-400">
-                            {row.docType} · p.{f.evidence?.page_number ?? "?"} ·{" "}
+                          <span className="font-mono text-[10px] text-slate-500">
+                            {row.docType.replace("_", " ")} · p.{f.evidence?.page_number ?? "?"} ·{" "}
                             {f.evidence ? `${Math.round(f.evidence.confidence * 100)}%` : "—"}
                           </span>
                         </div>
 
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-white">{displayVal}</span>
+                          <span className="text-sm font-semibold text-slate-900">{displayVal}</span>
                           <input
                             type="text"
                             placeholder="Override value..."
@@ -505,12 +521,12 @@ export default function ContractIQDashboard() {
                                 [f.field_name]: e.target.value,
                               }))
                             }
-                            className="w-40 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100 placeholder:text-slate-500 focus:border-amber-400 focus:outline-none"
+                            className="w-40 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:border-slate-900 focus:outline-none"
                           />
                         </div>
 
                         {f.evidence?.verbatim_quote && (
-                          <p className="mt-1.5 truncate text-[11px] text-slate-400">
+                          <p className="mt-1.5 truncate text-[11px] text-slate-500">
                             &ldquo;{f.evidence.verbatim_quote}&rdquo;
                           </p>
                         )}
@@ -526,39 +542,44 @@ export default function ContractIQDashboard() {
                 {deal.billing_config ? (
                   <div className="space-y-4">
                     <div className="grid grid-cols-2 gap-3 text-xs">
-                      <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                        <div className="text-slate-400">Customer</div>
-                        <div className="mt-1 font-semibold text-white">
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <div className="text-slate-500">Customer</div>
+                        <div className="mt-1 font-semibold text-slate-900">
                           {deal.billing_config.customer_name}
                         </div>
                       </div>
-                      <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-3">
-                        <div className="text-slate-400">Cycle / Terms</div>
-                        <div className="mt-1 font-semibold text-white">
-                          {deal.billing_config.billing_cycle} · Net {deal.billing_config.payment_terms_days}
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                        <div className="text-slate-500">Cycle / Terms</div>
+                        <div className="mt-1 font-semibold text-slate-900">
+                          {deal.billing_config.billing_cycle} · Net{" "}
+                          {deal.billing_config.payment_terms_days}
                         </div>
                       </div>
                     </div>
 
-                    <div className="rounded-lg border border-slate-800 overflow-hidden">
+                    <div className="overflow-hidden rounded-lg border border-slate-200">
                       <table className="w-full text-left text-xs">
-                        <thead className="bg-slate-900 text-slate-400">
+                        <thead className="bg-slate-50 text-slate-600">
                           <tr>
-                            <th className="px-3 py-2">#</th>
-                            <th className="px-3 py-2">Invoice</th>
-                            <th className="px-3 py-2">Amount</th>
-                            <th className="px-3 py-2">Terms</th>
+                            <th className="px-3 py-2 font-medium">#</th>
+                            <th className="px-3 py-2 font-medium">Invoice</th>
+                            <th className="px-3 py-2 font-medium">Amount</th>
+                            <th className="px-3 py-2 font-medium">Terms</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-800">
+                        <tbody className="divide-y divide-slate-200 bg-white">
                           {deal.billing_config.schedule.map((row) => (
-                            <tr key={row.period_index} className="bg-slate-950/60">
-                              <td className="px-3 py-2 font-mono text-slate-400">{row.period_index}</td>
-                              <td className="px-3 py-2 text-slate-200">{row.label}</td>
-                              <td className="px-3 py-2 font-mono text-emerald-300">
+                            <tr key={row.period_index}>
+                              <td className="px-3 py-2 font-mono text-slate-500">
+                                {row.period_index}
+                              </td>
+                              <td className="px-3 py-2 text-slate-800">{row.label}</td>
+                              <td className="px-3 py-2 font-mono font-medium text-slate-900">
                                 {row.currency} {Number(row.amount).toLocaleString()}
                               </td>
-                              <td className="px-3 py-2 text-slate-400">Net {row.payment_terms_days}</td>
+                              <td className="px-3 py-2 text-slate-600">
+                                Net {row.payment_terms_days}
+                              </td>
                             </tr>
                           ))}
                         </tbody>
@@ -566,9 +587,9 @@ export default function ContractIQDashboard() {
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-lg border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
-                    Click <strong className="text-emerald-300">Approve &amp; Generate</strong> below to
-                    create the final billing schedule.
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
+                    Click <strong className="text-slate-800">Approve &amp; Generate</strong> below
+                    to create the final billing schedule.
                   </div>
                 )}
               </div>
@@ -581,18 +602,22 @@ export default function ContractIQDashboard() {
                     <div className="flex justify-end">
                       <button
                         onClick={copyStripeJson}
-                        className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+                        className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
                       >
-                        {copied ? <ClipboardCheck className="h-3.5 w-3.5 text-emerald-400" /> : <Clipboard className="h-3.5 w-3.5" />}
-                        {copied ? "Copied!" : "Copy JSON"}
+                        {copied ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-700" />
+                        ) : (
+                          <Clipboard className="h-3.5 w-3.5" />
+                        )}
+                        {copied ? "Copied" : "Copy JSON"}
                       </button>
                     </div>
-                    <pre className="overflow-auto rounded-lg border border-slate-800 bg-slate-950 p-3 text-[11px] font-mono text-emerald-200">
+                    <pre className="overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-[11px] text-slate-800">
                       {JSON.stringify(deal.billing_config.stripe_payload, null, 2)}
                     </pre>
                   </div>
                 ) : (
-                  <div className="rounded-lg border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
                     Approve the deal first to inspect the Stripe/ERP-ready JSON payload.
                   </div>
                 )}
@@ -602,25 +627,27 @@ export default function ContractIQDashboard() {
             {!loading && rightTab === "audit" && (
               <div className="space-y-2">
                 {auditLogs.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-slate-700 p-8 text-center text-xs text-slate-400">
+                  <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
                     No audit entries yet.
                   </div>
                 ) : (
                   auditLogs.map((log, i) => (
                     <div
                       key={`${log.created_at}-${i}`}
-                      className="rounded-lg border border-slate-800 bg-slate-900/60 p-3 text-xs"
+                      className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono font-semibold text-amber-300">{log.action}</span>
-                        <span className="text-[10px] text-slate-500">
+                        <span className="font-mono font-semibold text-slate-900">{log.action}</span>
+                        <span className="font-mono text-[10px] text-slate-500">
                           {new Date(log.created_at).toLocaleTimeString()}
                         </span>
                       </div>
-                      <p className="mt-1 text-slate-300">
+                      <p className="mt-1 text-slate-600">
                         {log.actor}
                         {log.field_name
-                          ? ` changed ${log.field_name}: ${String(log.old_value)} → ${String(log.new_value)}`
+                          ? ` changed ${log.field_name}: ${String(log.old_value)} → ${String(
+                              log.new_value
+                            )}`
                           : log.note
                           ? ` — ${log.note}`
                           : ""}
@@ -634,19 +661,19 @@ export default function ContractIQDashboard() {
 
           {/* Sticky HITL Approval Bar */}
           {deal && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-900/90 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50 px-4 py-3">
               <input
                 type="text"
                 value={reviewer}
                 onChange={(e) => setReviewer(e.target.value)}
                 placeholder="Reviewer email"
-                className="w-44 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+                className="w-44 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-slate-900 focus:outline-none"
               />
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => void submitDecision("REJECT")}
                   disabled={loading}
-                  className="flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 disabled:opacity-50"
                 >
                   <XCircle className="h-3.5 w-3.5" />
                   Reject
@@ -654,7 +681,7 @@ export default function ContractIQDashboard() {
                 <button
                   onClick={() => void submitDecision("APPROVE")}
                   disabled={loading}
-                  className="flex items-center gap-1.5 rounded-lg border border-emerald-400/50 bg-emerald-500/20 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-50"
+                  className="flex items-center gap-1.5 rounded-lg border border-slate-900 bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-800 disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   Approve &amp; Generate
