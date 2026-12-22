@@ -91,15 +91,17 @@ export default function Topbar({
             className={theme === "light" ? "themeBtn active" : "themeBtn"}
             onClick={() => apply("light")}
             aria-pressed={theme === "light"}
+            aria-label="Light theme"
           >
-            <SunIcon size={14} /> Light
+            <SunIcon size={14} /> <span className="themeLabelText">Light</span>
           </button>
           <button
             className={theme === "dark" ? "themeBtn active" : "themeBtn"}
             onClick={() => apply("dark")}
             aria-pressed={theme === "dark"}
+            aria-label="Dark theme"
           >
-            <MoonIcon size={14} /> Dark
+            <MoonIcon size={14} /> <span className="themeLabelText">Dark</span>
           </button>
         </div>
 

@@ -50,7 +50,7 @@
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; overflow-x: hidden; }
 body {
   font-family: "Google Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   background: var(--bg);
@@ -65,8 +65,10 @@ input, select { font: inherit; }
 strong, .truthItem strong, .timelineRow strong { font-variant-numeric: tabular-nums; }
 
 /* ============ Layout ============ */
-.appShell { display: flex; min-height: 100vh; }
-.main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.appShell { display: flex; min-height: 100vh; width: 100%; max-width: 100vw; overflow-x: clip; }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow-x: clip; }
+.tableScroll { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.aiStat strong, .truthItem strong, .dealHeader h1, .evidenceTop strong { overflow-wrap: anywhere; }
 .workspace {
   display: grid;
   grid-template-columns: minmax(480px, 1.06fr) minmax(420px, 0.94fr);
@@ -638,17 +640,130 @@ strong, .truthItem strong, .timelineRow strong { font-variant-numeric: tabular-n
 
 /* ============ Responsive ============ */
 @media (max-width: 1180px) {
-  .workspace { grid-template-columns: 1fr; }
+  .workspace { grid-template-columns: minmax(0, 1fr); }
   .pdfPanel { position: static; }
   .searchBox { display: none; }
 }
 @media (max-width: 760px) {
   .sidebar { display: none; }
-  .demoSelect, .breadcrumb span, .breadcrumb .crumbSep { display: none; }
-  .workspace { padding: 0 14px 20px; }
-  .dealHeader { padding: 16px 14px 12px; flex-direction: column; align-items: flex-start; }
-  .truthGrid { grid-template-columns: repeat(2, 1fr); }
-  .termLabel { width: 104px; }
-  .topbar { padding: 0 12px; gap: 8px; }
-  .primaryBtn { padding: 8px 10px; }
+  .topbar {
+    height: auto;
+    min-height: 54px;
+    padding: 10px 14px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .breadcrumb { flex: 1 1 auto; min-width: 0; font-size: 13px; }
+  .breadcrumb span, .breadcrumb .crumbSep, .topbarSep { display: none; }
+  .topbarActions {
+    margin-left: 0;
+    width: 100%;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .demoSelect {
+    flex: 1 1 140px;
+    min-width: 0;
+    max-width: 100%;
+    font-size: 12.5px;
+    padding: 6px 8px;
+  }
+  .themeLabelText { display: none; }
+  .themeBtn { padding: 5px 7px; }
+  .uploadBtn { padding: 6.5px 11px; font-size: 12px; }
+
+  .dealHeader {
+    padding: 14px 14px 12px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .dealHeader h1 { font-size: 18px; line-height: 1.25; }
+  .bannerAlert { margin: 0 14px 10px; }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 0 12px 24px;
+    gap: 12px;
+  }
+  .reviewCol { gap: 12px; }
+  .card { padding: 14px; }
+  .cardHead { flex-wrap: wrap; gap: 8px; }
+
+  .precedenceBar { flex-wrap: wrap; gap: 4px 10px; padding: 12px 12px 0; }
+  .docTabs { grid-template-columns: minmax(0, 1fr); padding: 10px 12px 12px; gap: 6px; }
+  .docFile { flex-wrap: wrap; white-space: normal; }
+  .pdfToolbar { flex-wrap: wrap; gap: 6px; padding: 8px 12px; font-size: 12px; }
+  .toolbarSep { display: none; }
+  .toolbarRight { width: 100%; margin-left: 0; font-size: 11.5px; color: var(--text-muted); }
+  .pdfCanvas { padding: 12px; max-height: 56vh; }
+  .evidenceBar { padding: 10px 12px; }
+
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { white-space: nowrap; flex-shrink: 0; padding: 7px 11px; font-size: 12.5px; }
+
+  .truthGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .truthItem strong { font-size: 14px; }
+
+  .conflictCard { padding: 12px; }
+  .conflictCard.resolved { flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .optionRow { flex-wrap: wrap; gap: 8px; padding: 10px; }
+  .optionText { min-width: 140px; }
+  .optionValue { flex-wrap: wrap; gap: 6px; font-size: 13.5px; }
+  .conflictActions { flex-wrap: wrap; }
+  .conflictActions button { flex: 1 1 auto; justify-content: center; }
+
+  .termRow { flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+  .termLabel { width: auto; flex: 0 0 auto; font-size: 12px; }
+  .termValue { flex: 1 1 140px; font-size: 13px; overflow-wrap: anywhere; }
+  .inlineEdit { margin-left: 0; max-width: 100%; flex-wrap: wrap; }
+  .inlineEdit input { min-width: 140px; }
+
+  .timelineRow { flex-wrap: wrap; gap: 8px; }
+  .timelineRow > div { min-width: 180px; }
+
+  .aiSubTabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .aiSubTabs::-webkit-scrollbar { display: none; }
+  .aiSubTab { white-space: nowrap; flex-shrink: 0; font-size: 12px; padding: 6px 10px; }
+  .aiStatGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .aiStat strong { font-size: 13px; }
+  .ragForm { flex-wrap: wrap; }
+  .ragInput { width: 100%; flex: 1 1 180px; }
+  .ragMetaRow { gap: 5px; }
+  .scoreRow { gap: 8px; }
+  .scoreRow strong { margin-left: 0; width: 100%; }
+
+  .stickyFooter {
+    position: static;
+    gap: 8px;
+    padding: 12px;
+  }
+  .footerProgress { width: 100%; margin-right: 0; }
+  .emailInput { width: 100%; }
+  .stickyFooter .ghostBtn,
+  .stickyFooter .primaryBtn {
+    flex: 1 1 0;
+    justify-content: center;
+    padding: 9px 10px;
+    font-size: 12.5px;
+  }
+
+  .successBox { flex-direction: column; gap: 10px; padding: 14px; }
+  .successActions { flex-wrap: wrap; }
+  .toast { left: 12px; right: 12px; bottom: 12px; justify-content: center; }
+  .jsonPre { font-size: 11px; padding: 10px; }
 }

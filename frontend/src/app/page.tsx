@@ -744,30 +744,32 @@ export default function Page() {
                     )}
                   </div>
                   {deal.billing_config ? (
-                    <table className="dataTable">
-                      <thead>
-                        <tr>
-                          <th>#</th>
-                          <th>Invoice</th>
-                          <th className="right">Amount</th>
-                          <th className="right">Terms</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {deal.billing_config.schedule.map((row) => (
-                          <tr key={row.period_index}>
-                            <td>{row.period_index}</td>
-                            <td>{row.label}</td>
-                            <td className="right">
-                              <strong>
-                                {row.currency} {Number(row.amount).toLocaleString()}
-                              </strong>
-                            </td>
-                            <td className="right">Net {row.payment_terms_days}</td>
+                    <div className="tableScroll">
+                      <table className="dataTable">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>Invoice</th>
+                            <th className="right">Amount</th>
+                            <th className="right">Terms</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {deal.billing_config.schedule.map((row) => (
+                            <tr key={row.period_index}>
+                              <td>{row.period_index}</td>
+                              <td>{row.label}</td>
+                              <td className="right">
+                                <strong>
+                                  {row.currency} {Number(row.amount).toLocaleString()}
+                                </strong>
+                              </td>
+                              <td className="right">Net {row.payment_terms_days}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   ) : (
                     <p className="cardNote">Click Approve &amp; Generate below to create the schedule.</p>
                   )}
