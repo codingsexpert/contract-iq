@@ -127,6 +127,7 @@ class ExtractedContractTerms(BaseModel):
 
     source_doc_id: str
     doc_type: DocumentType = DocumentType.UNKNOWN
+    page_count: int = Field(default=1, ge=1)
 
     vendor_name: Optional[ExtractedField[str]] = None
     customer_name: Optional[ExtractedField[str]] = None

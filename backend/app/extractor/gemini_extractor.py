@@ -322,6 +322,7 @@ class GeminiContractExtractor:
         kwargs: dict[str, Any] = {
             "source_doc_id": parsed_doc.source_doc_id,
             "doc_type": doc_type,
+            "page_count": parsed_doc.page_count,
         }
         for name, target_type in field_specs:
             kwargs[name] = _to_extracted_field(

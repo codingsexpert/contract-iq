@@ -151,6 +151,7 @@ def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
         msa = ExtractedContractTerms(
             source_doc_id=msa_p.filename,
             doc_type=DocumentType.MSA,
+            page_count=msa_p.page_count,
             vendor_name=_f(msa_p, DocumentType.MSA, "vendor_name", "CloudPulse Inc.", "Vendor: CloudPulse Inc."),
             customer_name=_f(msa_p, DocumentType.MSA, "customer_name", "Acme Logistics Corp.", "Customer: Acme Logistics Corp."),
             effective_date=_f(msa_p, DocumentType.MSA, "effective_date", date(2026, 1, 1), "Effective Date: January 1, 2026"),
@@ -163,6 +164,7 @@ def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
         order = ExtractedContractTerms(
             source_doc_id=ord_p.filename,
             doc_type=DocumentType.ORDER_FORM,
+            page_count=ord_p.page_count,
             effective_date=_f(ord_p, DocumentType.ORDER_FORM, "effective_date", date(2026, 1, 1), "Term: January 1, 2026 to December 31, 2026"),
             end_date=_f(ord_p, DocumentType.ORDER_FORM, "end_date", date(2026, 12, 31), "Term: January 1, 2026 to December 31, 2026"),
             term_months=_f(ord_p, DocumentType.ORDER_FORM, "term_months", 12, "(12 Months)"),
@@ -201,6 +203,7 @@ def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
         msa = ExtractedContractTerms(
             source_doc_id=msa_p.filename,
             doc_type=DocumentType.MSA,
+            page_count=msa_p.page_count,
             vendor_name=_f(msa_p, DocumentType.MSA, "vendor_name", "DataForge Systems", "Vendor: DataForge Systems"),
             customer_name=_f(msa_p, DocumentType.MSA, "customer_name", "Globex Manufacturing Ltd.", "Customer: Globex Manufacturing Ltd."),
             effective_date=_f(msa_p, DocumentType.MSA, "effective_date", date(2026, 2, 1), "Effective Date: February 1, 2026"),
@@ -213,6 +216,7 @@ def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
         order = ExtractedContractTerms(
             source_doc_id=ord_p.filename,
             doc_type=DocumentType.ORDER_FORM,
+            page_count=ord_p.page_count,
             end_date=_f(ord_p, DocumentType.ORDER_FORM, "end_date", date(2027, 1, 31), "February 1, 2026 to January 31, 2027"),
             term_months=_f(ord_p, DocumentType.ORDER_FORM, "term_months", 12, "(12 Months)"),
             billing_cycle=_f(ord_p, DocumentType.ORDER_FORM, "billing_cycle", BillingCycle.ANNUAL, "Billing Cycle: Annual"),
@@ -235,6 +239,7 @@ def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
         amd = ExtractedContractTerms(
             source_doc_id=amd_p.filename,
             doc_type=DocumentType.AMENDMENT,
+            page_count=amd_p.page_count,
             total_contract_value=_f(amd_p, DocumentType.AMENDMENT, "total_contract_value", Decimal("71250.00"), "Revised Total Contract Value (TCV): $71,250.00"),
             line_items=[
                 LineItem(
@@ -254,6 +259,7 @@ def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
         order = ExtractedContractTerms(
             source_doc_id=ord_p.filename,
             doc_type=DocumentType.ORDER_FORM,
+            page_count=ord_p.page_count,
             vendor_name=_f(ord_p, DocumentType.ORDER_FORM, "vendor_name", "NovaBilling AI", "Vendor: NovaBilling AI"),
             customer_name=_f(ord_p, DocumentType.ORDER_FORM, "customer_name", "Initech Solutions", "Customer: Initech Solutions"),
             effective_date=_f(ord_p, DocumentType.ORDER_FORM, "effective_date", date(2026, 4, 1), "April 1, 2026 to March 31, 2027"),
@@ -299,6 +305,7 @@ def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
         doc = ExtractedContractTerms(
             source_doc_id=p.filename,
             doc_type=DocumentType.ORDER_FORM,
+            page_count=p.page_count,
             vendor_name=_f(p, DocumentType.ORDER_FORM, "vendor_name", "VectorStream Inc.", "Vendor: VectorStream Inc."),
             customer_name=_f(p, DocumentType.ORDER_FORM, "customer_name", "Soylent Digital", "Customer: Soylent Digital"),
             effective_date=_f(p, DocumentType.ORDER_FORM, "effective_date", date(2026, 5, 1), "May 1, 2026 to April 30, 2027"),

@@ -44,6 +44,7 @@ export interface LineItem {
 export interface ExtractedContractTerms {
   source_doc_id: string;
   doc_type: DocumentType;
+  page_count?: number;
   vendor_name?: ExtractedField<string> | null;
   customer_name?: ExtractedField<string> | null;
   effective_date?: ExtractedField<string> | null;
