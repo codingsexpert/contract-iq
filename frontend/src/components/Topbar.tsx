@@ -11,7 +11,8 @@ interface TopbarProps {
   samples: SampleDealMeta[];
   activeDealId: string;
   isSampleDeal: boolean;
-  loading: boolean;
+  isLoadingDeal: boolean;
+  isUploading: boolean;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   onSelectSample: (dealId: string) => void;
@@ -23,7 +24,8 @@ export default function Topbar({
   samples,
   activeDealId,
   isSampleDeal,
-  loading,
+  isLoadingDeal,
+  isUploading,
   searchQuery,
   onSearchChange,
   onSelectSample,
@@ -54,68 +56,88 @@ export default function Topbar({
         <strong>{customerName || "Select a deal"}</strong>
       </div>
 
-      <div className="searchBox">
-        <SearchIcon size={15} />
+      <div className="topbarActions">
+        <div className="searchBox">
+          <SearchIcon size={15} />
+          <input
+            value={searchQuery}
+            onChange={(e) => onSearchChange(e.target.value)}
+            placeholder="Filter terms..."
+            aria-label="Filter terms"
+          />
+        </div>
+
+        <select
+          className="demoSelect"
+          value={isSampleDeal ? activeDealId : ""}
+          onChange={(e) => {
+            if (e.target.value) onSelectSample(e.target.value);
+          }}
+          disabled={isLoadingDeal}
+          aria-label="Sample deal"
+        >
+          {!isSampleDeal && <option value="">Uploaded Deal</option>}
+          {samples.map((s) => (
+            <option key={s.deal_id} value={s.deal_id}>
+              {s.title}
+            </option>
+          ))}
+        </select>
+
+        <span className="topbarSep" aria-hidden="true" />
+
+        <div className="themeToggle" role="group" aria-label="Theme">
+          <button
+            className={theme === "light" ? "themeBtn active" : "themeBtn"}
+            onClick={() => apply("light")}
+            aria-pressed={theme === "light"}
+          >
+            <SunIcon size={14} /> Light
+          </button>
+          <button
+            className={theme === "dark" ? "themeBtn active" : "themeBtn"}
+            onClick={() => apply("dark")}
+            aria-pressed={theme === "dark"}
+          >
+            <MoonIcon size={14} /> Dark
+          </button>
+        </div>
+
         <input
-          value={searchQuery}
-          onChange={(e) => onSearchChange(e.target.value)}
-          placeholder="Filter terms..."
-          aria-label="Filter terms"
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf"
+          multiple
+          style={{ display: "none" }}
+          onChange={(e) => {
+            if (e.target.files && e.target.files.length > 0) {
+              onUploadFiles(e.target.files);
+              e.target.value = "";
+            }
+          }}
         />
-      </div>
-
-      <select
-        className="demoSelect"
-        value={isSampleDeal ? activeDealId : ""}
-        onChange={(e) => {
-          if (e.target.value) onSelectSample(e.target.value);
-        }}
-        disabled={loading}
-        aria-label="Sample deal"
-      >
-        {!isSampleDeal && <option value="">Uploaded Deal</option>}
-        {samples.map((s) => (
-          <option key={s.deal_id} value={s.deal_id}>
-            {s.title}
-          </option>
-        ))}
-      </select>
-
-      <div className="themeToggle" role="group" aria-label="Theme">
         <button
-          className={theme === "light" ? "themeBtn active" : "themeBtn"}
-          onClick={() => apply("light")}
+          className="uploadBtn"
+          disabled={isUploading}
+          onClick={() => fileInputRef.current?.click()}
+          title="Upload one or more contract PDFs (MSA, Order Form, Amendment)"
         >
-          <SunIcon size={14} /> Light
-        </button>
-        <button
-          className={theme === "dark" ? "themeBtn active" : "themeBtn"}
-          onClick={() => apply("dark")}
-        >
-          <MoonIcon size={14} /> Dark
+          {isUploading ? (
+            <>
+              <span className="spinIcon" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
+                  <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+                </svg>
+              </span>
+              Analyzing...
+            </>
+          ) : (
+            <>
+              <UploadIcon size={14} /> Upload PDF
+            </>
+          )}
         </button>
       </div>
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".pdf"
-        multiple
-        style={{ display: "none" }}
-        onChange={(e) => {
-          if (e.target.files && e.target.files.length > 0) {
-            onUploadFiles(e.target.files);
-            e.target.value = "";
-          }
-        }}
-      />
-      <button
-        className="primaryBtn"
-        disabled={loading}
-        onClick={() => fileInputRef.current?.click()}
-      >
-        <UploadIcon size={15} /> Upload Contract PDF
-      </button>
     </header>
   );
 }

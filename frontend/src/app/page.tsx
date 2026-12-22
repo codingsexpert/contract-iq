@@ -100,7 +100,9 @@ export default function Page() {
   const [samples, setSamples] = useState<SampleDealMeta[]>([]);
   const [deal, setDeal] = useState<DealAnalysisResponse | null>(null);
   const [isSampleDeal, setIsSampleDeal] = useState(true);
-  const [loading, setLoading] = useState(false);
+  const [isLoadingDeal, setIsLoadingDeal] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isSubmittingDecision, setIsSubmittingDecision] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -135,7 +137,7 @@ export default function Page() {
 
   const loadSample = useCallback(
     async (dealId: string) => {
-      setLoading(true);
+      setIsLoadingDeal(true);
       setError(null);
       setHighlight(null);
       setHighlightLabel(null);
@@ -175,7 +177,7 @@ export default function Page() {
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load sample deal.");
       } finally {
-        setLoading(false);
+        setIsLoadingDeal(false);
       }
     },
     [refreshAudit]
@@ -193,11 +195,12 @@ export default function Page() {
   }, [loadSample]);
 
   async function handleUploadFiles(files: FileList) {
-    setLoading(true);
+    setIsUploading(true);
     setError(null);
     setHighlight(null);
     setHighlightLabel(null);
     setOverrides({});
+    setApprovedSnapshot(null);
     setActiveTab("terms");
     const formData = new FormData();
     formData.append("deal_id", `upload-${Date.now().toString().slice(-5)}`);
@@ -230,7 +233,7 @@ export default function Page() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
-      setLoading(false);
+      setIsUploading(false);
     }
   }
 
@@ -404,10 +407,10 @@ export default function Page() {
   const isAlreadyRejected = deal?.status === "REJECTED";
 
   async function submitDecision(action: "APPROVE" | "REJECT") {
-    if (!deal || loading) return;
+    if (!deal || isSubmittingDecision) return;
     if (action === "APPROVE" && isAlreadyApproved) return;
     if (action === "REJECT" && isAlreadyRejected) return;
-    setLoading(true);
+    setIsSubmittingDecision(true);
     setError(null);
 
     const payloadOverrides = currentPayloadOverrides;
@@ -440,7 +443,7 @@ export default function Page() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Decision failed.");
     } finally {
-      setLoading(false);
+      setIsSubmittingDecision(false);
     }
   }
 
@@ -457,7 +460,8 @@ export default function Page() {
           samples={samples}
           activeDealId={deal?.deal_id ?? ""}
           isSampleDeal={isSampleDeal}
-          loading={loading}
+          isLoadingDeal={isLoadingDeal}
+          isUploading={isUploading}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSelectSample={(id) => void loadSample(id)}
@@ -499,7 +503,7 @@ export default function Page() {
           </div>
         )}
 
-        {loading && !deal && (
+        {(isLoadingDeal || isUploading) && !deal && (
           <div className="bannerAlert info">Loading contract intelligence workspace...</div>
         )}
 
@@ -889,14 +893,14 @@ export default function Page() {
                 />
                 <button
                   className="ghostBtn"
-                  disabled={loading || isAlreadyRejected}
+                  disabled={isSubmittingDecision || isAlreadyRejected}
                   onClick={() => void submitDecision("REJECT")}
                 >
                   {isAlreadyRejected ? "Rejected" : "Reject"}
                 </button>
                 <button
                   className="primaryBtn"
-                  disabled={loading || !allResolved || isAlreadyApproved}
+                  disabled={isSubmittingDecision || !allResolved || isAlreadyApproved}
                   onClick={() => void submitDecision("APPROVE")}
                   title={
                     isAlreadyApproved
@@ -910,6 +914,8 @@ export default function Page() {
                     <>
                       <CheckIcon size={14} /> Approved
                     </>
+                  ) : isSubmittingDecision ? (
+                    "Saving..."
                   ) : deal.status === "APPROVED" ? (
                     "Re-Approve Changes"
                   ) : (

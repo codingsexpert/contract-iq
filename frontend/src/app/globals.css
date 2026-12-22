@@ -108,23 +108,30 @@ strong, .truthItem strong, .timelineRow strong { font-variant-numeric: tabular-n
 
 /* ============ Topbar ============ */
 .topbar {
-  height: 57px; flex-shrink: 0;
+  height: 58px; flex-shrink: 0;
   display: flex; align-items: center; gap: 12px;
-  padding: 0 20px;
+  padding: 0 24px;
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   position: sticky; top: 0; z-index: 30;
 }
-.breadcrumb { display: flex; gap: 8px; align-items: center; color: var(--text-muted); white-space: nowrap; }
-.breadcrumb strong { color: var(--text); }
+.topbarActions {
+  margin-left: auto;
+  display: flex; align-items: center; gap: 10px;
+}
+.topbarSep {
+  width: 1px; height: 22px; background: var(--border);
+  flex-shrink: 0;
+}
+.breadcrumb { display: flex; gap: 8px; align-items: center; color: var(--text-muted); white-space: nowrap; min-width: 0; }
+.breadcrumb strong { color: var(--text); overflow: hidden; text-overflow: ellipsis; }
 .crumbSep { color: var(--text-faint); }
 .searchBox {
-  margin-left: auto;
   display: flex; align-items: center; gap: 8px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: 9px; padding: 6px 10px;
-  color: var(--text-faint); min-width: 200px;
+  color: var(--text-faint); width: 200px;
 }
 .searchBox input {
   border: none; outline: none; background: transparent;
@@ -133,20 +140,35 @@ strong, .truthItem strong, .timelineRow strong { font-variant-numeric: tabular-n
 .demoSelect {
   background: var(--surface-2); color: var(--text);
   border: 1px solid var(--border); border-radius: 9px;
-  padding: 7px 10px; font-size: 13px; outline: none;
+  padding: 6.5px 10px; font-size: 13px; font-weight: 500; outline: none;
+  cursor: pointer;
 }
+.demoSelect:disabled { opacity: 0.65; cursor: wait; }
 .themeToggle {
   display: flex; gap: 2px; padding: 3px;
   background: var(--surface-2);
-  border: 1px solid var(--border); border-radius: 10px;
+  border: 1px solid var(--border); border-radius: 9px;
 }
 .themeBtn {
   display: flex; align-items: center; gap: 5px;
   border: none; background: transparent; color: var(--text-muted);
-  padding: 5px 10px; border-radius: 7px; font-size: 12px; font-weight: 600;
+  padding: 4.5px 9px; border-radius: 6px; font-size: 12px; font-weight: 600;
+  transition: background 0.15s ease, color 0.15s ease;
 }
 .themeBtn.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .dark .themeBtn.active { background: var(--surface-hover); }
+.uploadBtn {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: var(--accent); color: #FFFFFF;
+  border: 1px solid transparent; border-radius: 9px;
+  padding: 7px 14px; font-weight: 600; font-size: 12.5px; white-space: nowrap;
+  transition: opacity 0.15s ease, transform 0.1s ease, background 0.15s ease;
+}
+.uploadBtn:hover:not(:disabled) { opacity: 0.92; }
+.uploadBtn:active:not(:disabled) { transform: scale(0.98); }
+.uploadBtn:disabled { opacity: 0.72; cursor: wait; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spinIcon { animation: spin 0.9s linear infinite; display: inline-flex; }
 
 /* ============ Buttons / badges ============ */
 .primaryBtn {
