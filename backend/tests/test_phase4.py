@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from app.api.analyze import _UPLOADED_PDF_CACHE
+from app.api.analyze import _UPLOADED_PDF_CACHE, _store_pdf_cache
 from app.db.repository import persist_audit_log, persist_billing_config
 from app.main import app
 
@@ -17,7 +17,7 @@ SAMPLE_DIR = REPO_ROOT / "sample_contracts"
 def test_uploaded_pdf_page_rendering_endpoint():
     client = TestClient(app)
     pdf_bytes = (SAMPLE_DIR / "acme_clean_order_form.pdf").read_bytes()
-    _UPLOADED_PDF_CACHE["test-upload-thread"] = {"acme_clean_order_form.pdf": pdf_bytes}
+    _store_pdf_cache("test-upload-thread", {"acme_clean_order_form.pdf": pdf_bytes})
 
     ok = client.get("/api/v1/deals/test-upload-thread/page/acme_clean_order_form.pdf/1")
     assert ok.status_code == 200

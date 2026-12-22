@@ -6,7 +6,6 @@ import {
   FileIcon,
   HistoryIcon,
   ReceiptIcon,
-  SettingsIcon,
 } from "./icons";
 
 export type PanelTab = "terms" | "billing" | "stripe" | "audit";
@@ -51,9 +50,6 @@ export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
         })}
       </nav>
       <div className="sideBottom">
-        <button className="navBtn" title="Settings" aria-label="Settings">
-          <SettingsIcon size={20} />
-        </button>
         <div className="avatar" title="Mukesh">
           M
         </div>

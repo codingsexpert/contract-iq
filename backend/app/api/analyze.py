@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import time
 import uuid
+from collections import OrderedDict
 from typing import Any, Optional
 
+import pymupdf
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from langgraph.types import Command
@@ -13,15 +16,35 @@ from pydantic import BaseModel, Field
 from app.config import get_settings
 from app.db.repository import persist_audit_log, persist_billing_config
 from app.graph.workflow import build_contract_workflow
-from app.guardrails import enforce_rate_limit, validate_pdf_upload
+from app.guardrails import enforce_page_limit, enforce_rate_limit, validate_pdf_upload
 from app.parser.pdf_parser import render_page_to_png_bytes
 from app.schemas.validation import DealAnalysisResponse
 
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
 
-# Shared in-memory graph + uploaded PDF cache (for instant page PNG rendering).
+# Shared in-memory graph + bounded PDF cache (prevents unbounded RAM growth on Cloud Run).
 _workflow = build_contract_workflow()
-_UPLOADED_PDF_CACHE: dict[str, dict[str, bytes]] = {}
+_MAX_CACHED_THREADS = 25
+_CACHE_TTL_SECONDS = 3600
+_UPLOADED_PDF_CACHE: OrderedDict[str, tuple[float, dict[str, bytes]]] = OrderedDict()
+_THREAD_DECISIONS: dict[str, tuple[str, dict[str, Any], DealAnalysisResponse]] = {}
+
+
+def _prune_pdf_cache() -> None:
+    now = time.monotonic()
+    expired = [k for k, (ts, _) in _UPLOADED_PDF_CACHE.items() if (now - ts) > _CACHE_TTL_SECONDS]
+    for k in expired:
+        _UPLOADED_PDF_CACHE.pop(k, None)
+        _THREAD_DECISIONS.pop(k, None)
+    while len(_UPLOADED_PDF_CACHE) > _MAX_CACHED_THREADS:
+        oldest_key, _ = _UPLOADED_PDF_CACHE.popitem(last=False)
+        _THREAD_DECISIONS.pop(oldest_key, None)
+
+
+def _store_pdf_cache(thread_id: str, files: dict[str, bytes]) -> None:
+    _UPLOADED_PDF_CACHE[thread_id] = (time.monotonic(), files)
+    _UPLOADED_PDF_CACHE.move_to_end(thread_id)
+    _prune_pdf_cache()
 
 
 class ApprovalRequest(BaseModel):
@@ -49,12 +72,18 @@ async def analyze_deal(
         filename = upload.filename or "contract.pdf"
         data = await upload.read()
         validate_pdf_upload(data, filename, max_mb=settings.max_pdf_size_mb)
+        try:
+            with pymupdf.open(stream=data, filetype="pdf") as pdf:
+                page_count = pdf.page_count
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Corrupt PDF '{filename}': {exc}") from exc
+        enforce_page_limit(page_count, filename, max_pages=settings.max_pdf_pages)
         raw_files.append((filename, data))
         cache_entry[filename] = data
 
     resolved_deal_id = deal_id.strip() or f"deal-{uuid.uuid4().hex[:8]}"
     thread_id = f"{resolved_deal_id}-{uuid.uuid4().hex[:6]}"
-    _UPLOADED_PDF_CACHE[thread_id] = cache_entry
+    _store_pdf_cache(thread_id, cache_entry)
     config = {"configurable": {"thread_id": thread_id}}
 
     try:
@@ -95,9 +124,11 @@ async def get_uploaded_pdf_page_image(
     """Render a 1-indexed page of a user-uploaded PDF to PNG for bbox highlighting."""
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
-    cache_entry = _UPLOADED_PDF_CACHE.get(thread_id)
-    if cache_entry is None or filename not in cache_entry:
+    _prune_pdf_cache()
+    cached = _UPLOADED_PDF_CACHE.get(thread_id)
+    if cached is None or filename not in cached[1]:
         raise HTTPException(status_code=404, detail="Uploaded PDF page not found in cache.")
+    _, cache_entry = cached
     try:
         png_bytes = render_page_to_png_bytes(cache_entry[filename], page_number=page_number, dpi=150)
     except ValueError as exc:
@@ -108,6 +139,13 @@ async def get_uploaded_pdf_page_image(
 @router.post("/deals/{thread_id}/approve", response_model=DealAnalysisResponse)
 async def approve_deal(thread_id: str, payload: ApprovalRequest) -> DealAnalysisResponse:
     """Resume a paused LangGraph HITL review thread and emit final BillingConfig."""
+    new_overrides = payload.overrides or {}
+    prior = _THREAD_DECISIONS.get(thread_id)
+    if prior is not None:
+        prior_action, prior_overrides, prior_resp = prior
+        if prior_action == payload.action and prior_overrides == new_overrides:
+            return prior_resp
+
     config = {"configurable": {"thread_id": thread_id}}
     try:
         result = _workflow.invoke(
@@ -128,7 +166,7 @@ async def approve_deal(thread_id: str, payload: ApprovalRequest) -> DealAnalysis
     if billing_cfg is not None:
         persist_billing_config(billing_cfg.model_dump(mode="json"))
 
-    return DealAnalysisResponse(
+    response = DealAnalysisResponse(
         thread_id=thread_id,
         deal_id=result["deal_id"],
         status=status,
@@ -138,3 +176,5 @@ async def approve_deal(thread_id: str, payload: ApprovalRequest) -> DealAnalysis
         validation=result["validation"],
         billing_config=billing_cfg,
     )
+    _THREAD_DECISIONS[thread_id] = (payload.action, dict(new_overrides), response)
+    return response

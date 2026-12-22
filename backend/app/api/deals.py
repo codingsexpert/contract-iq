@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from app.db.repository import persist_audit_log, persist_billing_config
 from app.parser.pdf_parser import find_quote_evidence, parse_pdf_bytes, render_page_to_png_bytes
 from app.schemas.contract import (
     BillingCycle,
@@ -144,6 +145,15 @@ def _record_audit(
             "note": note,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+    )
+    persist_audit_log(
+        deal_id=deal_id,
+        action=action,
+        actor=actor,
+        field_name=field_name,
+        old_value=old_value,
+        new_value=new_value,
+        note=note,
     )
 
 
@@ -490,6 +500,7 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
         entry["status"] = "APPROVED"
         entry["billing_config"] = billing_cfg
         entry["last_overrides"] = dict(new_overrides)
+        persist_billing_config(billing_cfg.model_dump(mode="json"))
         _record_audit(
             deal_id=deal_id,
             action="APPROVE",

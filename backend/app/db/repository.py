@@ -61,9 +61,16 @@ def persist_audit_log(
             json=payload,
             timeout=5.0,
         )
-        return resp.status_code in (200, 201, 204)
+        if resp.status_code not in (200, 201, 204):
+            logger.warning(
+                "Supabase audit_logs write failed (HTTP %s): %s",
+                resp.status_code,
+                resp.text[:200],
+            )
+            return False
+        return True
     except Exception as exc:
-        logger.debug("Supabase audit persistence skipped: %s", exc)
+        logger.warning("Supabase audit_logs write error: %s", exc)
         return False
 
 
@@ -93,7 +100,14 @@ def persist_billing_config(config_dump: dict[str, Any]) -> bool:
             json=payload,
             timeout=5.0,
         )
-        return resp.status_code in (200, 201, 204)
+        if resp.status_code not in (200, 201, 204):
+            logger.warning(
+                "Supabase billing_configs upsert failed (HTTP %s): %s",
+                resp.status_code,
+                resp.text[:200],
+            )
+            return False
+        return True
     except Exception as exc:
-        logger.debug("Supabase billing config persistence skipped: %s", exc)
+        logger.warning("Supabase billing_configs upsert error: %s", exc)
         return False

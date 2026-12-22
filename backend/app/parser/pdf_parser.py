@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 
 from app.config import get_settings
 from app.schemas.contract import (
