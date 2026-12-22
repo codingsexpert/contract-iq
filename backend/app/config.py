@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model_flash: str = "gemini-3-flash-preview"
     gemini_model_pro: str = "gemini-3.1-pro-preview"
+    gemini_embedding_model: str = "gemini-embedding-001"
+    rag_embedding_dim: int = 768
 
     # Supabase (used in Phase 3)
     supabase_url: str = ""

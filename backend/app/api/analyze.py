@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from collections import OrderedDict
@@ -18,6 +19,7 @@ from app.db.repository import persist_audit_log_async, persist_billing_config_as
 from app.graph.workflow import build_contract_workflow
 from app.guardrails import enforce_page_limit, enforce_rate_limit, validate_pdf_upload
 from app.parser.pdf_parser import render_page_to_png_bytes
+from app.rag.store import get_clause_store
 from app.schemas.validation import DealAnalysisResponse
 
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
@@ -102,6 +104,22 @@ async def analyze_deal(
         actor="contractiq-engine",
         note=f"Analyzed {len(raw_files)} uploaded PDF(s).",
     )
+    if result.get("parsed_docs"):
+        parsed_docs_snapshot = result["parsed_docs"]
+        extracted_docs_snapshot = result.get("extracted_docs")
+
+        def _bg_index() -> None:
+            try:
+                get_clause_store().index_parsed_documents(
+                    deal_id=resolved_deal_id,
+                    parsed_docs=parsed_docs_snapshot,
+                    extracted_docs=extracted_docs_snapshot,
+                    sync_remote=True,
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=_bg_index, daemon=True, name="rag-index").start()
 
     return DealAnalysisResponse(
         thread_id=thread_id,

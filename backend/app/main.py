@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.analyze import router as analyze_router
 from app.api.deals import router as deals_router
 from app.api.parse import router as parse_router
+from app.api.rag import router as rag_router
 from app.config import get_settings
 
 settings = get_settings()
@@ -27,6 +28,7 @@ app.add_middleware(
 app.include_router(parse_router)
 app.include_router(analyze_router)
 app.include_router(deals_router)
+app.include_router(rag_router)
 
 
 @app.get("/health", tags=["system"])
