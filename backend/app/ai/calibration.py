@@ -43,6 +43,7 @@ class CalibratedFieldScore(BaseModel):
 class CalibrationSummary(BaseModel):
     deal_id: str
     temperature: float
+    auto_fitted: bool = False
     brier_score: float
     ece: float
     auto_pass_count: int
@@ -116,19 +117,41 @@ def compute_brier_and_ece(
     return round(brier, 4), round(ece, 4)
 
 
+def fit_temperature(
+    observations: list[tuple[float, int]],
+    default_temperature: float = 1.35,
+) -> tuple[float, bool]:
+    """Fit temperature T in [0.6, 3.5] by minimizing Negative Log-Likelihood (NLL)."""
+    if len(observations) < 10:
+        return default_temperature, False
+    best_t = default_temperature
+    best_nll = float("inf")
+    # 30-step grid search (sub-millisecond in pure Python, zero scipy overhead)
+    for step in range(30):
+        t = 0.6 + step * 0.1
+        nll = 0.0
+        for raw_p, y in observations:
+            p = max(1e-4, min(1.0 - 1e-4, _sigmoid(_logit(raw_p) / t)))
+            nll -= y * math.log(p) + (1 - y) * math.log(1.0 - p)
+        if nll < best_nll:
+            best_nll = nll
+            best_t = round(t, 2)
+    return best_t, True
+
+
 def calibrate_deal(
     deal_id: str,
     documents: list[ExtractedContractTerms],
     feedback_store: Optional[FeedbackStore] = None,
-    temperature: float = 1.35,
+    temperature: Optional[float] = None,
 ) -> CalibrationSummary:
     """Compute calibrated confidence scores and HITL routing bands for a deal."""
     fb = feedback_store or get_feedback_store()
     penalties = fb.get_field_error_rates()
+    feedback_examples = fb.get_examples_for_prompt(limit=50)
 
-    fields: list[CalibratedFieldScore] = []
-    auto_pass = spot_check = needs_review = 0
-
+    # Auto-fit temperature via NLL minimization when enough historical feedback exists
+    fit_obs: list[tuple[float, int]] = []
     for doc in documents:
         for fname in _CALIBRATED_FIELDS:
             fld: Optional[ExtractedField[Any]] = getattr(doc, fname, None)
@@ -136,10 +159,31 @@ def calibrate_deal(
                 continue
             raw_conf = fld.evidence.confidence if fld.evidence else 0.85
             grounded = bool(fld.evidence and fld.evidence.bbox_norm is not None)
+            fit_obs.append((raw_conf, 1 if grounded and penalties.get(fname, 0.0) == 0 else 0))
+    for ex in feedback_examples:
+        fit_obs.append((ex.model_confidence if ex.model_confidence is not None else 0.90, 0))
+
+    if temperature is not None:
+        active_t, auto_fitted = temperature, False
+    elif feedback_examples:
+        active_t, auto_fitted = fit_temperature(fit_obs)
+    else:
+        active_t, auto_fitted = 1.35, False
+
+    fields: list[CalibratedFieldScore] = []
+    auto_pass = spot_check = needs_review = 0
+
+    for doc in documents:
+        for fname in _CALIBRATED_FIELDS:
+            fld = getattr(doc, fname, None)
+            if fld is None or fld.effective_value is None:
+                continue
+            raw_conf = fld.evidence.confidence if fld.evidence else 0.85
+            grounded = bool(fld.evidence and fld.evidence.bbox_norm is not None)
             penalty = penalties.get(fname, 0.0)
             cal = calibrate_probability(
                 raw_confidence=raw_conf,
-                temperature=temperature,
+                temperature=active_t,
                 field_penalty=penalty,
                 grounded=grounded,
             )
@@ -162,23 +206,24 @@ def calibrate_deal(
                 )
             )
 
-    # Seed calibration diagnostics from observed grounding + human feedback corrections.
     observations: list[tuple[float, int]] = [
         (f.calibrated_confidence, 1 if f.has_bbox_grounding and f.field_penalty == 0 else 0)
         for f in fields
     ]
-    for ex in fb.get_examples_for_prompt(limit=50):
+    for ex in feedback_examples:
         obs_conf = ex.model_confidence if ex.model_confidence is not None else 0.90
-        observations.append((obs_conf, 0))  # Human had to override => model prediction was wrong
+        observations.append((obs_conf, 0))
 
     brier, ece = compute_brier_and_ece(observations)
+    fit_label = "NLL auto-fitted" if auto_fitted else "default prior"
     note = (
-        f"Temperature T={temperature} softens LLM overconfidence; "
-        f"{len(fb.get_examples_for_prompt(limit=50))} human override(s) folded into field penalties."
+        f"Temperature T={active_t} ({fit_label}) softens LLM overconfidence; "
+        f"{len(feedback_examples)} human override(s) folded into field penalties."
     )
     return CalibrationSummary(
         deal_id=deal_id,
-        temperature=temperature,
+        temperature=active_t,
+        auto_fitted=auto_fitted,
         brier_score=brier,
         ece=ece,
         auto_pass_count=auto_pass,

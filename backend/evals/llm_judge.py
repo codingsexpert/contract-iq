@@ -18,9 +18,12 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from app.ai.genai_client import get_genai_client
 from app.config import get_settings
 
 _MONEY_RE = re.compile(r"\$?\b\d{1,3}(?:,\d{3})+(?:\.\d{2})?\b|\$\d+(?:\.\d{2})?")
+_PCT_RE = re.compile(r"\b\d+(?:\.\d+)?%")
+_NET_RE = re.compile(r"\bnet\s+(\d{1,3})\b", re.I)
 _CITATION_RE = re.compile(r"\[\d+\]|\bp\.?\s*\d+\b|\bpage\s+\d+\b", re.I)
 
 _KEY_METRICS = (
@@ -73,21 +76,32 @@ def deterministic_judge(
 
     src_nums = {_normalize_num(m) for m in _MONEY_RE.findall(source_context)}
     out_nums = {_normalize_num(m) for m in _MONEY_RE.findall(candidate_output)}
-    unsupported_nums = out_nums - src_nums if src_nums else set()
+    unsupported_nums = (out_nums - src_nums) if src_nums else set()
+
+    src_pcts = set(_PCT_RE.findall(source_context))
+    out_pcts = set(_PCT_RE.findall(candidate_output))
+    unsupported_pcts = (out_pcts - src_pcts) if src_pcts else set()
+
+    src_nets = {m for m in _NET_RE.findall(source_context)}
+    out_nets = {m for m in _NET_RE.findall(candidate_output)}
+    unsupported_nets = (out_nets - src_nets) if src_nets else set()
+
+    total_unsupported = len(unsupported_nums) + len(unsupported_pcts) + len(unsupported_nets)
 
     has_citations = len(_CITATION_RE.findall(candidate_output))
     citation_score = 5 if has_citations >= 2 else (4 if has_citations == 1 else 2)
-    halluc_score = 5 if not unsupported_nums else max(1, 5 - 2 * len(unsupported_nums))
+    halluc_score = 5 if total_unsupported == 0 else max(1, 5 - 2 * total_unsupported)
 
     words_src = set(re.findall(r"[a-z]{4,}", source_context.lower()))
     words_out = set(re.findall(r"[a-z]{4,}", candidate_output.lower()))
     overlap = len(words_src & words_out) / max(min(len(words_out), 25), 1)
-    faithfulness = 5 if overlap >= 0.45 and not unsupported_nums else (4 if overlap >= 0.25 else 2)
+    faithfulness = 5 if overlap >= 0.45 and total_unsupported == 0 else (4 if overlap >= 0.25 and total_unsupported == 0 else 2)
 
     clarity = 5 if 20 <= len(candidate_output.split()) <= 260 else 3
     overall = round((faithfulness + clarity + citation_score + halluc_score) / 4.0, 2)
     rationale = (
-        f"Numeric grounding: {len(unsupported_nums)} unsupported figure(s); "
+        f"Grounding: {total_unsupported} unsupported figure(s) "
+        f"(money={len(unsupported_nums)}, pct={len(unsupported_pcts)}, net={len(unsupported_nets)}); "
         f"citations found: {has_citations}; lexical overlap: {overlap:.0%}."
     )
     return JudgeScore(
@@ -119,13 +133,9 @@ def evaluate_with_judge(
             f"<candidate_output>\n{candidate_output[:2500]}\n</candidate_output>"
         )
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(
-                api_key=settings.gemini_api_key,
-                http_options=types.HttpOptions(timeout=15000),
-            )
+            client = get_genai_client(api_key=settings.gemini_api_key, timeout_ms=15000)
             for model in ("gemini-3.1-flash-lite", "gemini-3-flash-preview"):
                 try:
                     resp = client.models.generate_content(

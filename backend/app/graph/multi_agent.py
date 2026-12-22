@@ -1,20 +1,20 @@
-"""Specialized Multi-Agent LangGraph pipeline for deep ContractIQ verification.
+"""Specialized Multi-Agent LangGraph pipeline with parallel fan-out / fan-in.
 
 Graph topology:
     START -> classifier_agent
-          -> pricing_table_agent
-          -> legal_risk_agent
-          -> critic_verifier_agent
+          -> [pricing_table_agent || legal_risk_agent]   (concurrent fan-out)
+          -> critic_verifier_agent                       (fan-in reducer)
           -> END
 
-Each agent appends a structured trace step with latency, status, and auditable findings.
+Each agent emits a structured trace step merged via `operator.add` reducer.
 """
 
 from __future__ import annotations
 
+import operator
 import time
 from decimal import Decimal
-from typing import Any, Literal, Optional, TypedDict
+from typing import Annotated, Any, Literal, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
@@ -51,7 +51,7 @@ class _MultiAgentState(TypedDict, total=False):
     documents: list[ExtractedContractTerms]
     validation: ValidationReport
     raw_pdf_lookup: Optional[dict[str, bytes]]
-    traces: list[dict[str, Any]]
+    traces: Annotated[list[dict[str, Any]], operator.add]
     cache_status: str
     faithfulness_score: float
     verdict: Verdict
@@ -107,7 +107,7 @@ def run_multi_agent_review(
             findings=findings,
         )
         return {
-            "traces": [*state.get("traces", []), step.model_dump()],
+            "traces": [step.model_dump()],
             "cache_status": cache_status,
         }
 
@@ -161,7 +161,7 @@ def run_multi_agent_review(
             summary=f"Audited {items_checked} line item(s); {errors} arithmetic issue(s).",
             findings=findings,
         )
-        return {"traces": [*state.get("traces", []), step.model_dump()]}
+        return {"traces": [step.model_dump()]}
 
     def legal_risk_agent(state: _MultiAgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -198,7 +198,7 @@ def run_multi_agent_review(
             summary=f"Scanned {len(flat)} page(s); {len(traps)} clause trap(s), {len(report.conflicts)} conflict(s).",
             findings=findings or ["No elevated commercial billing traps detected."],
         )
-        return {"traces": [*state.get("traces", []), step.model_dump()]}
+        return {"traces": [step.model_dump()]}
 
     def critic_verifier_agent(state: _MultiAgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -249,7 +249,7 @@ def run_multi_agent_review(
             findings=findings,
         )
         return {
-            "traces": [*state.get("traces", []), step.model_dump()],
+            "traces": [step.model_dump()],
             "faithfulness_score": faithfulness,
             "verdict": verdict,
         }
@@ -260,9 +260,11 @@ def run_multi_agent_review(
     graph.add_node("legal_risk_agent", legal_risk_agent)
     graph.add_node("critic_verifier_agent", critic_verifier_agent)
 
+    # Parallel fan-out from classifier -> pricing & legal risk, fan-in -> critic
     graph.add_edge(START, "classifier_agent")
     graph.add_edge("classifier_agent", "pricing_table_agent")
-    graph.add_edge("pricing_table_agent", "legal_risk_agent")
+    graph.add_edge("classifier_agent", "legal_risk_agent")
+    graph.add_edge("pricing_table_agent", "critic_verifier_agent")
     graph.add_edge("legal_risk_agent", "critic_verifier_agent")
     graph.add_edge("critic_verifier_agent", END)
 
@@ -278,12 +280,24 @@ def run_multi_agent_review(
         }
     )
 
+    # Deterministic step ordering regardless of parallel branch completion order
+    _order = {
+        "classifier_agent": 0,
+        "pricing_table_agent": 1,
+        "legal_risk_agent": 2,
+        "critic_verifier_agent": 3,
+    }
+    ordered_traces = sorted(
+        final_state.get("traces", []),
+        key=lambda t: _order.get(t["agent"], 99),
+    )
+
     total_ms = round((time.perf_counter() - t_all) * 1000, 2)
     return MultiAgentReport(
         deal_id=deal_id,
         verdict=final_state["verdict"],
         faithfulness_score=final_state["faithfulness_score"],
         total_latency_ms=total_ms,
-        steps=[AgentStepTrace(**t) for t in final_state.get("traces", [])],
+        steps=[AgentStepTrace(**t) for t in ordered_traces],
         context_cache=cache_mgr.get_stats(),
     )

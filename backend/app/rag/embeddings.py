@@ -14,6 +14,7 @@ import math
 import re
 from typing import Optional
 
+from app.ai.genai_client import get_genai_client
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -74,15 +75,7 @@ class EmbeddingService:
         self.last_backend: str = self.model if self.use_live else f"local-hash-{self.dim}"
 
     def _get_client(self):
-        if self._client is None:
-            from google import genai
-            from google.genai import types
-
-            self._client = genai.Client(
-                api_key=self.api_key,
-                http_options=types.HttpOptions(timeout=12000),
-            )
-        return self._client
+        return get_genai_client(api_key=self.api_key, timeout_ms=12000)
 
     def embed_texts(
         self,

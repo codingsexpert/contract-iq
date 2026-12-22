@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from functools import lru_cache
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException
@@ -18,6 +20,17 @@ from app.schemas.contract import DocumentType
 router = APIRouter(prefix="/api/v1/ai", tags=["ai-intelligence"])
 
 
+class DealInsightsResponse(BaseModel):
+    """Unified single-roundtrip payload for AI Copilot panel."""
+
+    deal_id: str
+    calibration: CalibrationSummary
+    anomalies: AnomalyReport
+    diff: SemanticDiffReport
+    feedback: FeedbackStats
+    latency_ms: float
+
+
 class ManualFeedbackRequest(BaseModel):
     deal_id: str = Field(..., min_length=1)
     field_name: str = Field(..., min_length=1)
@@ -29,19 +42,52 @@ class ManualFeedbackRequest(BaseModel):
     actor: str = "finance-reviewer"
 
 
+@lru_cache(maxsize=8)
+def _cached_sample_validated(deal_id: str):
+    from app.api.deals import _build_grounded_sample_docs
+    from app.validators.engine import validate_and_reconcile_deal
+
+    docs = _build_grounded_sample_docs(deal_id)
+    val = validate_and_reconcile_deal(deal_id=deal_id, documents=docs)
+    return docs, val
+
+
 def _resolve_deal_docs(deal_id: str):
-    """Fetch extracted documents from active deal store or build grounded sample docs."""
-    from app.api.deals import _DEAL_STORE, _SAMPLE_CATALOG, _build_grounded_sample_docs
+    """Fetch extracted documents from active deal store or cached grounded sample docs."""
+    from app.api.deals import _DEAL_STORE, _SAMPLE_CATALOG
 
     entry = _DEAL_STORE.get(deal_id)
     if entry is not None:
         return entry["documents"], entry["validation"]
     if any(m.deal_id == deal_id for m in _SAMPLE_CATALOG):
-        docs = _build_grounded_sample_docs(deal_id)
-        from app.validators.engine import validate_and_reconcile_deal
-
-        return docs, validate_and_reconcile_deal(deal_id=deal_id, documents=docs)
+        return _cached_sample_validated(deal_id)
     raise HTTPException(status_code=404, detail=f"Deal '{deal_id}' not found.")
+
+
+def _build_baseline_deals(exclude_deal_id: str):
+    from app.api.deals import _DEAL_STORE, _SAMPLE_CATALOG
+
+    baseline = []
+    seen: set[str] = set()
+    for meta in _SAMPLE_CATALOG:
+        if meta.deal_id == exclude_deal_id:
+            continue
+        b_docs, b_val = _cached_sample_validated(meta.deal_id)
+        baseline.append((meta.deal_id, b_val, b_docs))
+        seen.add(meta.deal_id)
+    for other_id, entry in _DEAL_STORE.items():
+        if other_id != exclude_deal_id and other_id not in seen:
+            baseline.append((other_id, entry["validation"], entry["documents"]))
+    return baseline
+
+
+def _find_uploaded_pdf_lookup(deal_id: str):
+    from app.api.analyze import _UPLOADED_PDF_CACHE
+
+    for tid, (_, file_map) in _UPLOADED_PDF_CACHE.items():
+        if tid.startswith(deal_id):
+            return file_map
+    return None
 
 
 @router.get("/feedback", response_model=FeedbackStats)
@@ -66,9 +112,38 @@ async def submit_feedback(payload: ManualFeedbackRequest) -> FeedbackExample:
     )
 
 
+@router.get("/insights/{deal_id}", response_model=DealInsightsResponse)
+async def get_unified_insights(deal_id: str) -> DealInsightsResponse:
+    """Single-roundtrip endpoint bundling calibration, anomalies, semantic diff, and feedback."""
+    t0 = time.perf_counter()
+    docs, validation = _resolve_deal_docs(deal_id)
+    cal = calibrate_deal(deal_id=deal_id, documents=docs)
+    anom = detect_deal_anomalies(
+        deal_id=deal_id,
+        target_validation=validation,
+        target_docs=docs,
+        baseline_deals=_build_baseline_deals(deal_id),
+    )
+    diff = compute_semantic_diff(
+        deal_id=deal_id,
+        documents=docs,
+        raw_pdf_lookup=_find_uploaded_pdf_lookup(deal_id),
+        use_live_embeddings=False,
+    )
+    fb = get_feedback_store().get_stats()
+    return DealInsightsResponse(
+        deal_id=deal_id,
+        calibration=cal,
+        anomalies=anom,
+        diff=diff,
+        feedback=fb,
+        latency_ms=round((time.perf_counter() - t0) * 1000, 2),
+    )
+
+
 @router.get("/calibration/{deal_id}", response_model=CalibrationSummary)
-async def get_calibration(deal_id: str, temperature: float = 1.35) -> CalibrationSummary:
-    """Return temperature-scaled confidence calibration, Brier score, ECE, and routing bands."""
+async def get_calibration(deal_id: str, temperature: Optional[float] = None) -> CalibrationSummary:
+    """Return NLL-fitted or default temperature-scaled confidence calibration, Brier, ECE & bands."""
     docs, _ = _resolve_deal_docs(deal_id)
     return calibrate_deal(
         deal_id=deal_id,
@@ -79,66 +154,37 @@ async def get_calibration(deal_id: str, temperature: float = 1.35) -> Calibratio
 
 @router.get("/anomalies/{deal_id}", response_model=AnomalyReport)
 async def get_anomalies(deal_id: str) -> AnomalyReport:
-    """Run Modified Z-Score (MAD) + policy outlier detection against portfolio baseline."""
-    from app.api.deals import _DEAL_STORE, _SAMPLE_CATALOG, _build_grounded_sample_docs
-    from app.validators.engine import validate_and_reconcile_deal
-
+    """Run Modified Z-Score (MAD) + policy outlier detection against cached portfolio baseline."""
     docs, validation = _resolve_deal_docs(deal_id)
-    baseline = []
-    seen: set[str] = set()
-    for meta in _SAMPLE_CATALOG:
-        if meta.deal_id == deal_id:
-            continue
-        b_docs = _build_grounded_sample_docs(meta.deal_id)
-        b_val = validate_and_reconcile_deal(meta.deal_id, b_docs)
-        baseline.append((meta.deal_id, b_val, b_docs))
-        seen.add(meta.deal_id)
-    for other_id, entry in _DEAL_STORE.items():
-        if other_id != deal_id and other_id not in seen:
-            baseline.append((other_id, entry["validation"], entry["documents"]))
     return detect_deal_anomalies(
         deal_id=deal_id,
         target_validation=validation,
         target_docs=docs,
-        baseline_deals=baseline,
+        baseline_deals=_build_baseline_deals(deal_id),
     )
 
 
 @router.get("/diff/{deal_id}", response_model=SemanticDiffReport)
 async def get_semantic_diff(deal_id: str) -> SemanticDiffReport:
     """Run semantic clause-by-clause diffing and legal billing-trap risk scanning."""
-    from app.api.analyze import _UPLOADED_PDF_CACHE
-
     docs, _ = _resolve_deal_docs(deal_id)
-    raw_lookup = None
-    for tid, (_, file_map) in _UPLOADED_PDF_CACHE.items():
-        if tid.startswith(deal_id):
-            raw_lookup = file_map
-            break
     return compute_semantic_diff(
         deal_id=deal_id,
         documents=docs,
-        raw_pdf_lookup=raw_lookup,
+        raw_pdf_lookup=_find_uploaded_pdf_lookup(deal_id),
         use_live_embeddings=False,
     )
 
 
 @router.post("/multi-agent/{deal_id}", response_model=MultiAgentReport)
 async def run_multi_agent(deal_id: str) -> MultiAgentReport:
-    """Execute the 4-agent LangGraph audit pipeline (Classifier -> Pricing -> Risk -> Critic)."""
-    from app.api.analyze import _UPLOADED_PDF_CACHE
-
+    """Execute the parallel fan-out/fan-in 4-agent LangGraph audit pipeline."""
     docs, validation = _resolve_deal_docs(deal_id)
-    raw_lookup = None
-    for tid, (_, file_map) in _UPLOADED_PDF_CACHE.items():
-        if tid.startswith(deal_id):
-            raw_lookup = file_map
-            break
     return run_multi_agent_review(
         deal_id=deal_id,
         documents=docs,
         validation=validation,
-        raw_pdf_lookup=raw_lookup,
+        raw_pdf_lookup=_find_uploaded_pdf_lookup(deal_id),
     )
 
 

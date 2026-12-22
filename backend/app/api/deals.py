@@ -115,8 +115,11 @@ def _f(
     quote: str,
     conf: float = 0.96,
 ) -> ExtractedField:
-    pdf_path = SAMPLE_DIR / parsed_doc.filename
-    pdf_bytes = pdf_path.read_bytes() if pdf_path.exists() else None
+    try:
+        _, pdf_bytes = _parse_cached_sample_pdf(parsed_doc.filename)
+    except HTTPException:
+        pdf_path = SAMPLE_DIR / parsed_doc.filename
+        pdf_bytes = pdf_path.read_bytes() if pdf_path.exists() else None
     evidence = find_quote_evidence(
         parsed_doc=parsed_doc,
         verbatim_quote=quote,
@@ -159,13 +162,31 @@ def _record_audit(
     )
 
 
+@lru_cache(maxsize=64)
+def _parse_cached_sample_pdf(name: str):
+    path = SAMPLE_DIR / name
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"Sample PDF missing: {name}")
+    pdf_bytes = path.read_bytes()
+    return parse_pdf_bytes(pdf_bytes, filename=name), pdf_bytes
+
+
+@lru_cache(maxsize=16)
+def _build_grounded_sample_docs_cached(deal_id: str) -> tuple[ExtractedContractTerms, ...]:
+    """Parse & ground sample PDFs once and cache immutable-like copies in memory."""
+    return tuple(_build_grounded_sample_docs_uncached(deal_id))
+
+
 def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
+    """Return fresh Pydantic copies of grounded sample docs (prevents cross-request mutation)."""
+    return [doc.model_copy(deep=True) for doc in _build_grounded_sample_docs_cached(deal_id)]
+
+
+def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContractTerms]:
     """Parse real sample PDFs via PyMuPDF and attach deterministic bbox evidence."""
     def _parse(name: str):
-        path = SAMPLE_DIR / name
-        if not path.exists():
-            raise HTTPException(status_code=404, detail=f"Sample PDF missing: {name}")
-        return parse_pdf_bytes(path.read_bytes(), filename=name)
+        parsed, _ = _parse_cached_sample_pdf(name)
+        return parsed
 
     if deal_id == "acme_clean":
         msa_p = _parse("acme_clean_msa.pdf")

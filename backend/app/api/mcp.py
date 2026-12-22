@@ -7,6 +7,7 @@ dependencies to Cloud Run Buildpacks. Local stdio clients can use `backend/mcp_s
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Optional
 
 from fastapi import APIRouter
@@ -54,6 +55,7 @@ async def mcp_jsonrpc(req: JsonRpcRequest) -> dict[str, Any]:
         name = str(params.get("name", ""))
         arguments = params.get("arguments") or {}
         try:
+            t0 = time.perf_counter()
             output = dispatch_mcp_tool(name, arguments)
             return {
                 "jsonrpc": "2.0",
@@ -61,6 +63,7 @@ async def mcp_jsonrpc(req: JsonRpcRequest) -> dict[str, Any]:
                 "result": {
                     "content": [{"type": "text", "text": json.dumps(output, indent=2, default=str)}],
                     "isError": False,
+                    "_meta": {"latency_ms": round((time.perf_counter() - t0) * 1000, 2)},
                 },
             }
         except KeyError as exc:

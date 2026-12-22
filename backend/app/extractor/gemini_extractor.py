@@ -22,9 +22,11 @@ from pydantic import BaseModel, Field
 
 from app.ai.context_cache import get_context_cache_manager
 from app.ai.feedback import get_feedback_store
+from app.ai.genai_client import get_genai_client
 from app.config import get_settings
 from app.guardrails import detect_prompt_injection
 from app.parser.pdf_parser import find_quote_evidence, render_page_to_png_bytes
+from app.rag.chunker import infer_doc_type_from_filename
 from app.schemas.contract import (
     BillingCycle,
     DocumentType,
@@ -180,16 +182,7 @@ class GeminiContractExtractor:
         self._client: Any = None
 
     def _get_client(self):
-        if self._client is None:
-            from google import genai
-            from google.genai import types
-
-            # Reuse a single HTTP/TLS client with a tight 15s timeout for fast failover.
-            self._client = genai.Client(
-                api_key=self.api_key,
-                http_options=types.HttpOptions(timeout=15000),
-            )
-        return self._client
+        return get_genai_client(api_key=self.api_key, timeout_ms=15000)
 
     def _select_model(self, parsed_doc: ParsedDocument, force_pro: bool = False) -> str:
         if force_pro:
@@ -245,9 +238,14 @@ class GeminiContractExtractor:
                 injection_hits,
             )
 
+        inferred_type = infer_doc_type_from_filename(parsed_doc.filename)
+        few_shot_block = get_feedback_store().get_few_shot_block(
+            doc_type=inferred_type,
+            limit=4,
+        )
         prompt = (
             _EXTRACTION_PROMPT
-            + get_feedback_store().get_few_shot_block(limit=4)
+            + few_shot_block
             + "\n\n<untrusted_contract_document>\n"
             + doc_context
             + "\n</untrusted_contract_document>"
@@ -274,7 +272,7 @@ class GeminiContractExtractor:
             config_kwargs["cached_content"] = cached_content_name
             effective_prompt = (
                 _EXTRACTION_PROMPT
-                + get_feedback_store().get_few_shot_block(limit=4)
+                + few_shot_block
                 + "\n\nAnalyze the cached contract document and return structured JSON."
             )
             contents = [effective_prompt]

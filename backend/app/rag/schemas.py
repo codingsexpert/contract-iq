@@ -56,6 +56,9 @@ class RagAnswerResponse(BaseModel):
     citations: list[RetrievalHit] = Field(default_factory=list)
     deals_searched: int = 0
     chunks_searched: int = 0
+    cache_hit: bool = False
+    citation_grounded: bool = True
+    invalid_citations: list[int] = Field(default_factory=list)
 
 
 class RagIndexStats(BaseModel):

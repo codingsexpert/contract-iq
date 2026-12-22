@@ -8,6 +8,7 @@ CPI escalators, uncapped overages, unilateral termination, non-refundable fees).
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -19,6 +20,17 @@ from app.schemas.contract import DocumentType, ExtractedContractTerms
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SAMPLE_DIR = REPO_ROOT / "sample_contracts"
+_DIFF_LOCAL_EMBEDDER = EmbeddingService(use_live=False)
+_DIFF_LIVE_EMBEDDER: Optional[EmbeddingService] = None
+
+
+@lru_cache(maxsize=64)
+def _cached_sample_pages(filename: str) -> tuple[tuple[int, str], ...]:
+    cand = SAMPLE_DIR / filename
+    if not cand.exists():
+        return ()
+    pdoc = parse_pdf_bytes(cand.read_bytes(), filename=filename)
+    return tuple((p.page_number, p.raw_text) for p in pdoc.pages)
 
 DiffStatus = Literal["ADDED", "MODIFIED", "SUPERSEDED", "UNCHANGED"]
 RiskLevel = Literal["LOW", "MEDIUM", "HIGH"]
@@ -175,10 +187,10 @@ def load_doc_texts_for_deal(
     for doc in sorted(documents, key=lambda d: d.doc_type.precedence_rank):
         pdf_bytes = raw_pdf_lookup.get(doc.source_doc_id) if raw_pdf_lookup else None
         if pdf_bytes is None:
-            cand = SAMPLE_DIR / doc.source_doc_id
-            if cand.exists():
-                pdf_bytes = cand.read_bytes()
-        if pdf_bytes is None:
+            cached_pages = _cached_sample_pages(doc.source_doc_id)
+            if cached_pages:
+                out.append((doc.source_doc_id, doc.doc_type, list(cached_pages)))
+                continue
             # Fallback to extracted verbatim quotes when raw PDF is unavailable
             quotes = []
             for fld_name in (
@@ -224,8 +236,14 @@ def compute_semantic_diff(
             ),
         )
 
-    # Use local hash embeddings by default for instant zero-cost semantic redlining
-    embedder = EmbeddingService(use_live=use_live_embeddings)
+    # Reuse singleton embedder so SHA-256 clause vector cache hits across calls
+    global _DIFF_LIVE_EMBEDDER
+    if use_live_embeddings:
+        if _DIFF_LIVE_EMBEDDER is None:
+            _DIFF_LIVE_EMBEDDER = EmbeddingService(use_live=True)
+        embedder = _DIFF_LIVE_EMBEDDER
+    else:
+        embedder = _DIFF_LOCAL_EMBEDDER
     diff_items: list[ClauseDiffItem] = []
 
     prior_clauses: list[tuple[str, DocumentType, str, list[float]]] = []

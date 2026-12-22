@@ -11,7 +11,7 @@
 ![Langfuse](https://img.shields.io/badge/Langfuse-Observability-18181B?style=flat-square)
 ![Cloud Run](https://img.shields.io/badge/Google_Cloud_Run-4285F4?style=flat-square&logo=googlecloud&logoColor=white)
 ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white)
-![pytest](https://img.shields.io/badge/pytest-46_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-51_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
 ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **verified, audit-ready billing configurations** with **clause-level bounding-box evidence**, **deterministic validation**, **cross-document conflict resolution**, and **human-in-the-loop (HITL) approval**.
@@ -71,7 +71,7 @@ flowchart TD
 | **AI Extraction** | Gemini API (`gemini-3.1-flash-lite` / `gemini-3-flash-preview` + fallback chain) & Pydantic v2 |
 | **Persistence** | Supabase PostgreSQL (RLS enabled) via non-blocking async REST worker |
 | **Observability** | Langfuse Cloud (latency, token usage, fallback & injection metadata) |
-| **Evaluation & CI** | Custom Python eval runner, LLM-as-a-Judge + regression gate, `pytest` (46 passing), GitHub Actions CI |
+| **Evaluation & CI** | Custom Python eval runner, LLM-as-a-Judge + regression gate, `pytest` (51 passing), GitHub Actions CI |
 | **RAG & Protocols** | Hybrid BM25 + Gemini `gemini-embedding-001` (768-dim) + RRF + `pgvector`, MCP Server (`FastMCP` + JSON-RPC 2.0) |
 
 ---
@@ -117,7 +117,7 @@ contract-iq/
 │   │   ├── guardrails.py           # File limits, prompt-injection scanner & rate limiter
 │   │   └── main.py                 # FastAPI app & CORS setup
 │   ├── evals/                      # Synthetic PDF generator, 8 ground-truth JSONs, LLM judge & eval runner
-│   └── tests/                      # 46 unit & integration tests
+│   └── tests/                      # 51 unit & integration tests
 ├── frontend/
 │   └── src/
 │       ├── app/                    # layout.tsx, globals.css (Light/Dark tokens), page.tsx
@@ -146,7 +146,7 @@ npm install && npm run dev
 Run tests and evaluation:
 
 ```bash
-# Full pytest suite (46 tests)
+# Full pytest suite (51 tests)
 PYTHONPATH=backend backend/.venv/bin/pytest backend/tests/ -v
 
 # Regenerate synthetic PDFs + ground truth

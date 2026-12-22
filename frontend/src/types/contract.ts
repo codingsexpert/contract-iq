@@ -189,6 +189,9 @@ export interface RagAnswerResponse {
   citations: RetrievalHit[];
   deals_searched: number;
   chunks_searched: number;
+  cache_hit?: boolean;
+  citation_grounded?: boolean;
+  invalid_citations?: number[];
 }
 
 export interface CalibratedFieldScore {
@@ -204,6 +207,7 @@ export interface CalibratedFieldScore {
 export interface CalibrationSummary {
   deal_id: string;
   temperature: number;
+  auto_fitted?: boolean;
   brier_score: number;
   ece: number;
   auto_pass_count: number;
@@ -211,6 +215,15 @@ export interface CalibrationSummary {
   needs_review_count: number;
   fields: CalibratedFieldScore[];
   note: string;
+}
+
+export interface DealInsightsResponse {
+  deal_id: string;
+  calibration: CalibrationSummary;
+  anomalies: AnomalyReport;
+  diff: SemanticDiffReport;
+  feedback: FeedbackStats;
+  latency_ms: number;
 }
 
 export interface AnomalyFinding {

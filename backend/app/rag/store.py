@@ -1,15 +1,20 @@
-"""Clause store supporting Supabase pgvector (when migrated) + fast in-memory index.
+"""Optimized ClauseStore: Supabase pgvector hydration + HNSW RPC + cached BM25Index.
 
-Ensures zero crashes before `schema_v2_pgvector.sql` is applied, and automatically
-persists/queries pgvector when configured and available.
+Optimizations over V1:
+- Hydrates persisted chunks + 768-dim vectors directly from Supabase `contract_clauses`
+  on Cloud Run cold start (skips re-parsing 12 PDFs & re-embedding on restart!).
+- Incremental reindex: skips embedding chunks that already exist in Supabase.
+- Queries Supabase `match_contract_clauses` RPC directly for dense HNSW scores.
+- Maintains a precomputed `BM25Index`, rebuilt only when index contents mutate.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 import httpx
 
@@ -17,9 +22,9 @@ from app.config import get_settings
 from app.parser.pdf_parser import parse_pdf_bytes
 from app.rag.chunker import build_extracted_summary_chunk, chunk_parsed_document
 from app.rag.embeddings import EmbeddingService
-from app.rag.hybrid_retriever import hybrid_rank
+from app.rag.hybrid_retriever import BM25Index, hybrid_rank
 from app.rag.schemas import ClauseChunk, RagIndexStats, RetrievalHit
-from app.schemas.contract import DocumentType, ExtractedContractTerms, ParsedDocument
+from app.schemas.contract import BoundingBox, DocumentType, ExtractedContractTerms, ParsedDocument
 
 logger = logging.getLogger(__name__)
 
@@ -27,17 +32,44 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SAMPLE_DIR = REPO_ROOT / "sample_contracts"
 
 
+def _parse_pgvector_literal(raw: object) -> list[float]:
+    if isinstance(raw, list):
+        return [float(x) for x in raw]
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [float(x) for x in parsed]
+        except Exception:
+            return []
+    return []
+
+
 class ClauseStore:
-    """Thread-safe Hybrid RAG clause index with optional Supabase pgvector sync."""
+    """Thread-safe Hybrid RAG clause index with Supabase pgvector hydration & HNSW RPC."""
 
     def __init__(self, use_live_embeddings: bool = True) -> None:
         self._lock = threading.RLock()
         self._embedder = EmbeddingService(use_live=use_live_embeddings)
+        self._use_live = use_live_embeddings
         self._chunks: dict[str, ClauseChunk] = {}
         self._vectors: dict[str, list[float]] = {}
         self._vector_backends: dict[str, str] = {}
+        self._bm25_index: Optional[BM25Index] = None
         self._samples_indexed = False
         self._pgvector_available: Optional[bool] = None
+
+    def _rebuild_bm25_locked(self) -> None:
+        if not self._chunks:
+            self._bm25_index = None
+            return
+        ids = list(self._chunks.keys())
+        docs = [
+            f"{self._chunks[cid].customer_name or ''} {self._chunks[cid].deal_id} "
+            f"{self._chunks[cid].section_title or ''} {self._chunks[cid].content}"
+            for cid in ids
+        ]
+        self._bm25_index = BM25Index(ids, docs)
 
     def _supabase_cfg(self) -> Optional[tuple[str, dict[str, str]]]:
         s = get_settings()
@@ -55,6 +87,9 @@ class ClauseStore:
     def _probe_pgvector(self) -> bool:
         if self._pgvector_available is not None:
             return self._pgvector_available
+        if not self._use_live:
+            self._pgvector_available = False
+            return False
         cfg = self._supabase_cfg()
         if cfg is None:
             self._pgvector_available = False
@@ -66,36 +101,143 @@ class ClauseStore:
                 headers=headers,
                 timeout=3.0,
             )
-            self._pgvector_available = resp.status_code == 200
+            self._pgvector_available = resp.status_code in (200, 206)
         except Exception:
             self._pgvector_available = False
         return bool(self._pgvector_available)
 
-    def _upsert_pgvector(self, chunks: list[ClauseChunk], vectors: list[list[float]]) -> None:
+    def _hydrate_from_pgvector(self) -> int:
+        """Load persisted chunks & vectors from Supabase to skip cold-start re-embedding."""
         if not self._probe_pgvector():
+            return 0
+        cfg = self._supabase_cfg()
+        if cfg is None:
+            return 0
+        base_url, headers = cfg
+        try:
+            resp = httpx.get(
+                f"{base_url}/rest/v1/contract_clauses"
+                "?select=id,deal_id,customer_name,source_doc_id,doc_type,page_number,"
+                "section_title,content,bbox_norm,embedding,metadata&limit=500",
+                headers=headers,
+                timeout=6.0,
+            )
+            if resp.status_code not in (200, 206):
+                return 0
+            rows = resp.json()
+            if not rows:
+                return 0
+            loaded_count = 0
+            backend = get_settings().gemini_embedding_model
+            with self._lock:
+                for row in rows:
+                    bbox = None
+                    if row.get("bbox_norm"):
+                        try:
+                            bbox = BoundingBox(**row["bbox_norm"])
+                        except Exception:
+                            bbox = None
+                    try:
+                        doc_type = DocumentType(row.get("doc_type") or "UNKNOWN")
+                    except ValueError:
+                        doc_type = DocumentType.UNKNOWN
+                    chunk = ClauseChunk(
+                        id=row["id"],
+                        deal_id=row["deal_id"],
+                        customer_name=row.get("customer_name"),
+                        source_doc_id=row["source_doc_id"],
+                        doc_type=doc_type,
+                        page_number=int(row.get("page_number") or 1),
+                        section_title=row.get("section_title"),
+                        content=row["content"],
+                        bbox_norm=bbox,
+                        metadata=row.get("metadata") or {},
+                    )
+                    vec = _parse_pgvector_literal(row.get("embedding"))
+                    self._chunks[chunk.id] = chunk
+                    if vec:
+                        self._vectors[chunk.id] = vec
+                        self._vector_backends[chunk.id] = backend
+                    loaded_count += 1
+                if loaded_count:
+                    self._rebuild_bm25_locked()
+            return loaded_count
+        except Exception as exc:
+            logger.warning("pgvector hydration skipped: %s", exc)
+            return 0
+
+    def _fetch_existing_pgvector_ids(self) -> set[str]:
+        if not self._probe_pgvector():
+            return set()
+        cfg = self._supabase_cfg()
+        if cfg is None:
+            return set()
+        base_url, headers = cfg
+        try:
+            resp = httpx.get(
+                f"{base_url}/rest/v1/contract_clauses?select=id&limit=1000",
+                headers=headers,
+                timeout=4.0,
+            )
+            if resp.status_code in (200, 206):
+                return {row["id"] for row in resp.json()}
+        except Exception:
+            pass
+        return set()
+
+    def _query_pgvector_rpc(
+        self,
+        query_vec: list[float],
+        match_count: int,
+        deal_id: Optional[str] = None,
+    ) -> dict[str, float]:
+        if not self._use_live or not query_vec or not self._probe_pgvector():
+            return {}
+        cfg = self._supabase_cfg()
+        if cfg is None:
+            return {}
+        base_url, headers = cfg
+        try:
+            resp = httpx.post(
+                f"{base_url}/rest/v1/rpc/match_contract_clauses",
+                headers=headers,
+                json={
+                    "query_embedding": query_vec,
+                    "match_count": max(1, min(match_count, 50)),
+                    "filter_deal_id": deal_id,
+                },
+                timeout=4.0,
+            )
+            if resp.status_code != 200:
+                return {}
+            return {row["id"]: float(row["similarity"]) for row in resp.json()}
+        except Exception:
+            return {}
+
+    def _upsert_pgvector(self, chunks: list[ClauseChunk], vectors: list[list[float]]) -> None:
+        if not chunks or not self._probe_pgvector():
             return
         cfg = self._supabase_cfg()
         if cfg is None:
             return
         base_url, headers = cfg
         headers = {**headers, "Prefer": "resolution=merge-duplicates,return=minimal"}
-        rows = []
-        for chunk, vec in zip(chunks, vectors):
-            rows.append(
-                {
-                    "id": chunk.id,
-                    "deal_id": chunk.deal_id,
-                    "customer_name": chunk.customer_name,
-                    "source_doc_id": chunk.source_doc_id,
-                    "doc_type": chunk.doc_type.value,
-                    "page_number": chunk.page_number,
-                    "section_title": chunk.section_title,
-                    "content": chunk.content,
-                    "bbox_norm": chunk.bbox_norm.model_dump() if chunk.bbox_norm else None,
-                    "embedding": vec,
-                    "metadata": chunk.metadata,
-                }
-            )
+        rows = [
+            {
+                "id": chunk.id,
+                "deal_id": chunk.deal_id,
+                "customer_name": chunk.customer_name,
+                "source_doc_id": chunk.source_doc_id,
+                "doc_type": chunk.doc_type.value,
+                "page_number": chunk.page_number,
+                "section_title": chunk.section_title,
+                "content": chunk.content,
+                "bbox_norm": chunk.bbox_norm.model_dump() if chunk.bbox_norm else None,
+                "embedding": vec,
+                "metadata": chunk.metadata,
+            }
+            for chunk, vec in zip(chunks, vectors)
+        ]
         try:
             resp = httpx.post(
                 f"{base_url}/rest/v1/contract_clauses",
@@ -112,21 +254,49 @@ class ClauseStore:
         except Exception as exc:
             logger.warning("pgvector upsert error: %s", exc)
 
-    def index_chunks(self, chunks: list[ClauseChunk], sync_remote: bool = True) -> int:
+    def index_chunks(
+        self,
+        chunks: list[ClauseChunk],
+        sync_remote: bool = True,
+        skip_existing_remote: bool = False,
+    ) -> int:
         if not chunks:
             return 0
-        texts = [
-            f"{c.customer_name or ''} | {c.section_title or ''} | {c.content}"
-            for c in chunks
-        ]
-        vectors, backend = self._embedder.embed_texts(texts)
+
+        existing_remote = self._fetch_existing_pgvector_ids() if (sync_remote and skip_existing_remote) else set()
+        # Only call embedding API for chunks not already in memory with the same backend
+        target_backend = self._embedder.model if self._embedder.use_live else f"local-hash-{self._embedder.dim}"
+        to_embed: list[ClauseChunk] = []
         with self._lock:
-            for chunk, vec in zip(chunks, vectors):
-                self._chunks[chunk.id] = chunk
-                self._vectors[chunk.id] = vec
-                self._vector_backends[chunk.id] = backend
+            for c in chunks:
+                if c.id in self._chunks and self._vector_backends.get(c.id) == target_backend:
+                    continue
+                to_embed.append(c)
+
+        if to_embed:
+            texts = [
+                f"{c.customer_name or ''} | {c.section_title or ''} | {c.content}"
+                for c in to_embed
+            ]
+            vectors, backend = self._embedder.embed_texts(texts)
+            with self._lock:
+                for chunk, vec in zip(to_embed, vectors):
+                    self._chunks[chunk.id] = chunk
+                    self._vectors[chunk.id] = vec
+                    self._vector_backends[chunk.id] = backend
+                self._rebuild_bm25_locked()
+
         if sync_remote:
-            self._upsert_pgvector(chunks, vectors)
+            upload_pairs: list[tuple[ClauseChunk, list[float]]] = []
+            with self._lock:
+                for c in chunks:
+                    if skip_existing_remote and c.id in existing_remote:
+                        continue
+                    vec = self._vectors.get(c.id)
+                    if vec:
+                        upload_pairs.append((c, vec))
+            if upload_pairs:
+                self._upsert_pgvector([p[0] for p in upload_pairs], [p[1] for p in upload_pairs])
         return len(chunks)
 
     def index_parsed_documents(
@@ -163,16 +333,21 @@ class ClauseStore:
                 if summary is not None:
                     all_chunks.append(summary)
 
-        return self.index_chunks(all_chunks, sync_remote=sync_remote)
+        return self.index_chunks(all_chunks, sync_remote=sync_remote, skip_existing_remote=True)
 
     def ensure_samples_indexed(self, sync_remote: bool = False) -> None:
-        """Lazily index pre-loaded sample deals so cross-contract RAG works on first click."""
+        """Hydrate from Supabase pgvector on cold start; fall back to local parsing only if empty."""
         with self._lock:
-            if self._samples_indexed:
+            if self._samples_indexed and not sync_remote:
                 return
+            if not self._samples_indexed and self._use_live:
+                hydrated = self._hydrate_from_pgvector()
+                if hydrated >= 20:
+                    self._samples_indexed = True
+                    if not sync_remote:
+                        return
             self._samples_indexed = True
 
-        # Lazy import avoids circular import with deals router at module load time.
         from app.api.deals import _SAMPLE_CATALOG, _build_grounded_sample_docs
 
         all_chunks: list[ClauseChunk] = []
@@ -207,7 +382,6 @@ class ClauseStore:
                     if summary is not None:
                         all_chunks.append(summary)
 
-        # Also index any extra synthetic deals in sample_contracts/ not in the 4-deal UI catalog
         catalog_files = {f for m in _SAMPLE_CATALOG for f in m.documents}
         for pdf_path in sorted(SAMPLE_DIR.glob("*.pdf")):
             if pdf_path.name in catalog_files:
@@ -226,7 +400,7 @@ class ClauseStore:
                 continue
 
         if all_chunks:
-            self.index_chunks(all_chunks, sync_remote=sync_remote)
+            self.index_chunks(all_chunks, sync_remote=sync_remote, skip_existing_remote=True)
 
     def search(
         self,
@@ -234,10 +408,7 @@ class ClauseStore:
         top_k: int = 6,
         deal_id: Optional[str] = None,
     ) -> tuple[list[RetrievalHit], str, str, int, int]:
-        """Run Hybrid BM25 + Vector + RRF + Rerank search.
-
-        Returns `(hits, retrieval_mode, embedding_backend, deals_searched, chunks_searched)`.
-        """
+        """Run Hybrid Search using cached BM25Index + pgvector HNSW RPC (or in-memory cosine) + RRF."""
         self.ensure_samples_indexed(sync_remote=False)
 
         with self._lock:
@@ -247,13 +418,22 @@ class ClauseStore:
                 if deal_id is None or c.deal_id == deal_id
             ]
             if not chunks:
-                return [], "hybrid-bm25-vector-rrf", self._embedder.last_backend, 0, 0
-            # Detect dominant vector backend so query vector matches chunk vector space.
+                return [], "bm25+vector+rrf+rerank", self._embedder.last_backend, 0, 0
             backends = [self._vector_backends.get(c.id, "") for c in chunks]
             dominant_backend = max(set(backends), key=backends.count)
+            bm25_idx = self._bm25_index
 
         q_vecs, q_backend = self._embedder.embed_texts([query], force_backend=dominant_backend)
         query_vec = q_vecs[0] if q_vecs else []
+
+        # True Supabase pgvector HNSW similarity when live Gemini vectors are active
+        rpc_scores: dict[str, float] = {}
+        if self._pgvector_available and not q_backend.startswith("local-hash"):
+            rpc_scores = self._query_pgvector_rpc(
+                query_vec=query_vec,
+                match_count=max(top_k * 4, 20),
+                deal_id=deal_id,
+            )
 
         with self._lock:
             vectors = [
@@ -268,9 +448,13 @@ class ClauseStore:
             query_embedding=query_vec,
             top_k=top_k,
             ensure_deal_diversity=(deal_id is None),
+            bm25_index=bm25_idx,
+            vector_score_overrides=rpc_scores or None,
         )
         deals_searched = len({c.deal_id for c in chunks})
-        mode = "pgvector+bm25+rrf+rerank" if self._pgvector_available else "bm25+vector+rrf+rerank"
+        mode = "pgvector-hnsw+bm25+rrf+rerank" if rpc_scores else (
+            "pgvector+bm25+rrf+rerank" if self._pgvector_available else "bm25+vector+rrf+rerank"
+        )
         return hits, mode, q_backend, deals_searched, len(chunks)
 
     def get_stats(self) -> RagIndexStats:

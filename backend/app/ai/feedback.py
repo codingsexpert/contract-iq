@@ -54,6 +54,61 @@ class FeedbackStore:
         self._max_items = max_items
         self._items: list[FeedbackExample] = []
         self._remote_available: Optional[bool] = None
+        self._hydrated = False
+
+    def _ensure_hydrated(self) -> None:
+        """Load recent verified overrides from Supabase once per process (cold-start safe)."""
+        with self._lock:
+            if self._hydrated:
+                return
+            self._hydrated = True
+        cfg = self._supabase_cfg()
+        if cfg is None:
+            return
+        base_url, headers = cfg
+        try:
+            resp = httpx.get(
+                f"{base_url}/rest/v1/extraction_feedback"
+                "?select=deal_id,doc_type,field_name,model_value,corrected_value,"
+                "quote_snippet,model_confidence,actor,created_at"
+                "&order=created_at.desc&limit=50",
+                headers=headers,
+                timeout=3.5,
+            )
+            if resp.status_code in (200, 206):
+                self._remote_available = True
+                rows = resp.json()
+                with self._lock:
+                    existing_keys = {
+                        (i.deal_id, i.field_name, str(i.corrected_value))
+                        for i in self._items
+                    }
+                    for row in rows:
+                        key = (row["deal_id"], row["field_name"], str(row["corrected_value"]))
+                        if key in existing_keys:
+                            continue
+                        try:
+                            dt = DocumentType(row.get("doc_type") or "UNKNOWN")
+                        except ValueError:
+                            dt = DocumentType.UNKNOWN
+                        self._items.append(
+                            FeedbackExample(
+                                deal_id=row["deal_id"],
+                                doc_type=dt,
+                                field_name=row["field_name"],
+                                model_value=row.get("model_value"),
+                                corrected_value=row.get("corrected_value"),
+                                quote_snippet=row.get("quote_snippet"),
+                                model_confidence=row.get("model_confidence"),
+                                actor=row.get("actor") or "finance-reviewer",
+                                created_at=row.get("created_at") or datetime.now(timezone.utc).isoformat(),
+                            )
+                        )
+                    self._items = self._items[: self._max_items]
+            elif resp.status_code == 404:
+                self._remote_available = False
+        except Exception as exc:
+            logger.debug("extraction_feedback hydration skipped: %s", exc)
 
     def _supabase_cfg(self) -> Optional[tuple[str, dict[str, str]]]:
         s = get_settings()
@@ -149,6 +204,7 @@ class FeedbackStore:
         doc_type: DocumentType = DocumentType.UNKNOWN,
         limit: int = 4,
     ) -> list[FeedbackExample]:
+        self._ensure_hydrated()
         with self._lock:
             exact = [it for it in self._items if it.doc_type == doc_type]
             others = [it for it in self._items if it.doc_type != doc_type]
@@ -184,6 +240,7 @@ class FeedbackStore:
         return {field: min(0.25, 0.04 * count) for field, count in counts.items()}
 
     def get_stats(self) -> FeedbackStats:
+        self._ensure_hydrated()
         with self._lock:
             by_field: dict[str, int] = {}
             by_doc_type: dict[str, int] = {}

@@ -14,11 +14,15 @@ import type {
   AnomalyReport,
   CalibrationSummary,
   ClauseEvidence,
+  DealInsightsResponse,
   FeedbackStats,
   MultiAgentReport,
   RagAnswerResponse,
   SemanticDiffReport,
 } from "@/types/contract";
+
+// Client-side cache per dealId so switching back renders in 0ms
+const INSIGHTS_CACHE = new Map<string, DealInsightsResponse>();
 
 type AiSubTab = "rag" | "risks" | "diff" | "agents";
 
@@ -65,27 +69,35 @@ export default function AiCopilotPanel({
   const [isRunningAgents, setIsRunningAgents] = useState(false);
 
   useEffect(() => {
+    setAgentReport(null);
+    if (!dealId) return;
+
+    const cached = INSIGHTS_CACHE.get(dealId);
+    if (cached) {
+      setAnomalies(cached.anomalies);
+      setCalibration(cached.calibration);
+      setDiffReport(cached.diff);
+      setFeedback(cached.feedback);
+      setIsLoadingInsights(false);
+      return;
+    }
+
     setAnomalies(null);
     setCalibration(null);
     setDiffReport(null);
-    setAgentReport(null);
 
-    if (!dealId) return;
     let cancelled = false;
     setIsLoadingInsights(true);
 
-    Promise.all([
-      fetch(`${apiUrl}/api/v1/ai/anomalies/${encodeURIComponent(dealId)}`).then((r) => (r.ok ? r.json() : null)),
-      fetch(`${apiUrl}/api/v1/ai/calibration/${encodeURIComponent(dealId)}`).then((r) => (r.ok ? r.json() : null)),
-      fetch(`${apiUrl}/api/v1/ai/diff/${encodeURIComponent(dealId)}`).then((r) => (r.ok ? r.json() : null)),
-      fetch(`${apiUrl}/api/v1/ai/feedback`).then((r) => (r.ok ? r.json() : null)),
-    ])
-      .then(([anomData, calData, diffData, fbData]) => {
-        if (cancelled) return;
-        setAnomalies(anomData);
-        setCalibration(calData);
-        setDiffReport(diffData);
-        setFeedback(fbData);
+    fetch(`${apiUrl}/api/v1/ai/insights/${encodeURIComponent(dealId)}`)
+      .then((r) => (r.ok ? (r.json() as Promise<DealInsightsResponse>) : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        INSIGHTS_CACHE.set(dealId, data);
+        setAnomalies(data.anomalies);
+        setCalibration(data.calibration);
+        setDiffReport(data.diff);
+        setFeedback(data.feedback);
       })
       .catch(() => {
         // leave empty gracefully on offline sample switch
@@ -231,6 +243,12 @@ export default function AiCopilotPanel({
                 <span className="sourceChip">{ragResult.embedding_backend}</span>
                 <span className="sourceChip">{ragResult.model_used}</span>
                 <span className="sourceChip">{ragResult.latency_ms}ms</span>
+                {ragResult.cache_hit && <span className="badge success">Cached</span>}
+                {ragResult.citation_grounded !== undefined && (
+                  <span className={ragResult.citation_grounded ? "badge success" : "badge warning"}>
+                    {ragResult.citation_grounded ? "Citations verified" : "Check citations"}
+                  </span>
+                )}
                 <span className="sourceChip">
                   {ragResult.deals_searched} deals · {ragResult.chunks_searched} chunks
                 </span>

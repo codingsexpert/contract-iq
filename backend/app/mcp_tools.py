@@ -14,12 +14,13 @@ from app.validators.engine import validate_and_reconcile_deal
 
 
 def _get_docs_and_validation(deal_id: str):
+    from app.api.ai import _cached_sample_validated
+
     entry = _DEAL_STORE.get(deal_id)
     if entry is not None:
         return entry["documents"], entry["validation"]
     if any(m.deal_id == deal_id for m in _SAMPLE_CATALOG):
-        docs = _build_grounded_sample_docs(deal_id)
-        return docs, validate_and_reconcile_deal(deal_id, docs)
+        return _cached_sample_validated(deal_id)
     raise ValueError(f"Unknown deal_id '{deal_id}'. Call list_deals first.")
 
 
@@ -116,14 +117,10 @@ def ask_contracts(question: str, deal_id: Optional[str] = None, top_k: int = 5) 
 
 def get_deal_risks_and_anomalies(deal_id: str) -> dict[str, Any]:
     """Run statistical anomaly detection (MAD) + legal billing-trap risk scan on a deal."""
+    from app.api.ai import _build_baseline_deals
+
     docs, val = _get_docs_and_validation(deal_id)
-    baseline = []
-    for meta in _SAMPLE_CATALOG:
-        if meta.deal_id == deal_id:
-            continue
-        b_docs = _build_grounded_sample_docs(meta.deal_id)
-        baseline.append((meta.deal_id, validate_and_reconcile_deal(meta.deal_id, b_docs), b_docs))
-    anomalies = detect_deal_anomalies(deal_id, val, docs, baseline)
+    anomalies = detect_deal_anomalies(deal_id, val, docs, _build_baseline_deals(deal_id))
     diff = compute_semantic_diff(deal_id, docs, use_live_embeddings=False)
     return {
         "deal_id": deal_id,
