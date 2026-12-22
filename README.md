@@ -11,7 +11,7 @@
 ![Langfuse](https://img.shields.io/badge/Langfuse-Observability-18181B?style=flat-square)
 ![Cloud Run](https://img.shields.io/badge/Google_Cloud_Run-4285F4?style=flat-square&logo=googlecloud&logoColor=white)
 ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white)
-![pytest](https://img.shields.io/badge/pytest-27_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-46_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
 ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **verified, audit-ready billing configurations** with **clause-level bounding-box evidence**, **deterministic validation**, **cross-document conflict resolution**, and **human-in-the-loop (HITL) approval**.
@@ -34,7 +34,13 @@ ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **
 - **Stateful LangGraph HITL Workflow:** Bounded self-correction retry (`max 1`) followed by `interrupt()` human review, supporting option selection, **custom manual overrides**, and **idempotent** approval/rejection (zero duplicate audit rows).
 - **Production Guardrails & Security:** `%PDF-` magic-bytes check, `10 MB` file-size cap, `50`-page limit enforced before LLM calls, per-IP sliding-window rate limiting, XML-delimited prompt-injection detection, locked CORS, and Supabase Row Level Security (RLS).
 - **Observability & Auditability:** Non-blocking Supabase persistence (`billing_configs`, `audit_logs`), Langfuse telemetry (`model`, `latency_ms`, `input_tokens`, `output_tokens`, `prompt_injection_hits`), CSV billing schedules, and Stripe/ERP-ready JSON export.
-- **Human-Friendly Review Console:** Next.js 15 workspace with Light/Dark themes, equal-width precedence doc tabs, live `Final Billing Truth` summary card, `ConflictCard` decision flow, collapsible `Agreed across documents` accordions, zoomable PDF viewer with cached page rendering, and real-time review history.
+- **Human-Friendly Review Console:** Next.js 15 workspace with Light/Dark themes, equal-width precedence doc tabs, live `Final Billing Truth` summary card, `ConflictCard` decision flow, collapsible `Agreed across documents` accordions, zoomable PDF viewer with cached page rendering, **AI Copilot** tab, and real-time review history.
+- **Hybrid RAG & `pgvector` Cross-Contract Search (`/api/v1/rag/*`):** Clause-aware chunking + Gemini `gemini-embedding-001` (768-dim, offline hash fallback) + Okapi **BM25** + dense cosine similarity + **Reciprocal Rank Fusion (RRF)** + reranking + cross-deal diversity, with additive Supabase `pgvector` + FTS migration (`schema_v2_pgvector.sql`).
+- **Active Learning Feedback Loop & Confidence Calibration (`/api/v1/ai/feedback`, `/calibration/{id}`):** Human HITL overrides become dynamic few-shot prompt examples; temperature scaling (`Brier`, `ECE`) routes fields into `auto_pass`, `spot_check`, and `needs_review` bands.
+- **Anomaly Detection & Semantic Clause Diffing (`/api/v1/ai/anomalies/{id}`, `/diff/{id}`):** Modified Z-Score (MAD) + policy outlier checks flag unusual Net terms, unit pricing, or notice windows; semantic redlining flags `SUPERSEDED`/`MODIFIED`/`ADDED` clauses and commercial billing traps (price uplift caps, CPI escalators, uncapped overages).
+- **4-Agent LangGraph Audit & Gemini Context Caching (`/api/v1/ai/multi-agent/{id}`, `/cache-stats`):** Specialized `classifier_agent → pricing_table_agent → legal_risk_agent → critic_verifier_agent` pipeline with faithfulness scoring and SHA-256 keyed Context Caching for repeated large MSAs.
+- **LLM-as-a-Judge & Regression Gate (`evals/llm_judge.py`):** Evaluates faithfulness, reasoning clarity, citation grounding, and hallucination (1–5 rubric) with CI regression gating via `--with-judge --regression-gate`.
+- **MCP Server (`/api/v1/mcp` & `backend/mcp_server.py`):** Exposes 7 ContractIQ tools (`list_deals`, `get_billing_terms`, `get_open_conflicts`, `ask_contracts`, `get_deal_risks_and_anomalies`, `get_clause_diff`, `run_multi_agent_audit`) over both HTTP JSON-RPC 2.0 and optional stdio `FastMCP`.
 
 ---
 
@@ -65,7 +71,8 @@ flowchart TD
 | **AI Extraction** | Gemini API (`gemini-3.1-flash-lite` / `gemini-3-flash-preview` + fallback chain) & Pydantic v2 |
 | **Persistence** | Supabase PostgreSQL (RLS enabled) via non-blocking async REST worker |
 | **Observability** | Langfuse Cloud (latency, token usage, fallback & injection metadata) |
-| **Evaluation & CI** | Custom Python eval runner, `pytest` (27 passing), GitHub Actions CI |
+| **Evaluation & CI** | Custom Python eval runner, LLM-as-a-Judge + regression gate, `pytest` (46 passing), GitHub Actions CI |
+| **RAG & Protocols** | Hybrid BM25 + Gemini `gemini-embedding-001` (768-dim) + RRF + `pgvector`, MCP Server (`FastMCP` + JSON-RPC 2.0) |
 
 ---
 
@@ -93,23 +100,28 @@ contract-iq/
 ├── Procfile                        # Docker-free Cloud Run Buildpacks entrypoint
 ├── requirements.txt                # Root Buildpacks dependency pointer
 ├── backend/
+│   ├── mcp_server.py               # Optional stdio FastMCP server (Claude/Cursor/Gemini CLI)
+│   ├── requirements-mcp.txt        # Optional MCP SDK dependency
 │   ├── app/
-│   │   ├── api/                    # /parse, /analyze, /deals/{id}/approve, /samples, /audit
-│   │   ├── db/                     # schema.sql (RLS) & async Supabase REST repository
-│   │   ├── extractor/              # Gemini Flash/Pro extractor + Langfuse telemetry
-│   │   ├── graph/                  # Parallel LangGraph workflow with HITL interrupt
+│   │   ├── ai/                     # Feedback loop, calibration, MAD anomalies, semantic diff, context cache
+│   │   ├── api/                    # /parse, /analyze, /deals, /rag, /ai, /mcp
+│   │   ├── db/                     # schema.sql, schema_v2_pgvector.sql & async Supabase repo
+│   │   ├── extractor/              # Gemini Flash/Pro extractor + context cache + few-shot feedback
+│   │   ├── graph/                  # HITL workflow + 4-agent LangGraph audit pipeline
 │   │   ├── parser/                 # PyMuPDF parser, bbox normalizer, Vision fallback router
+│   │   ├── rag/                    # Chunker, embeddings, BM25+Vector+RRF retriever, store, cited QA
 │   │   ├── schemas/                # Pydantic v2 contracts, evidence, validation & billing models
 │   │   ├── validators/             # Deterministic math, date, conflict & Stripe config engine
+│   │   ├── mcp_tools.py            # Shared 7 MCP tool implementations
 │   │   ├── config.py               # Typed pydantic-settings config
 │   │   ├── guardrails.py           # File limits, prompt-injection scanner & rate limiter
 │   │   └── main.py                 # FastAPI app & CORS setup
-│   ├── evals/                      # Synthetic PDF generator, 8 ground-truth JSONs & eval runner
-│   └── tests/                      # 27 unit & integration tests (guardrails, Phases 1–4)
+│   ├── evals/                      # Synthetic PDF generator, 8 ground-truth JSONs, LLM judge & eval runner
+│   └── tests/                      # 46 unit & integration tests
 ├── frontend/
 │   └── src/
 │       ├── app/                    # layout.tsx, globals.css (Light/Dark tokens), page.tsx
-│       ├── components/             # Sidebar, Topbar, PdfViewer, BillingTruthCard, ConflictCard, VerifiedTerms
+│       ├── components/             # Sidebar, Topbar, PdfViewer, BillingTruthCard, ConflictCard, VerifiedTerms, AiCopilotPanel
 │       └── types/                  # TypeScript API types
 └── sample_contracts/               # 12 synthetic B2B contract PDFs
 ```
@@ -134,14 +146,18 @@ npm install && npm run dev
 Run tests and evaluation:
 
 ```bash
-# Full pytest suite (27 tests)
+# Full pytest suite (46 tests)
 PYTHONPATH=backend backend/.venv/bin/pytest backend/tests/ -v
 
 # Regenerate synthetic PDFs + ground truth
 backend/.venv/bin/python backend/evals/generate_synthetic_contracts.py
 
-# Run live Gemini evaluation benchmark
-cd backend && PYTHONPATH=. .venv/bin/python evals/run_evals.py
+# Run live Gemini evaluation benchmark + LLM-as-a-Judge + regression gate
+cd backend && PYTHONPATH=. .venv/bin/python evals/run_evals.py --with-judge --regression-gate
+
+# Optional: run local stdio FastMCP server
+pip install -r backend/requirements-mcp.txt
+PYTHONPATH=backend backend/.venv/bin/python backend/mcp_server.py
 ```
 
 ---
