@@ -8,6 +8,7 @@ or during offline unit tests.
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 import httpx
@@ -15,6 +16,7 @@ import httpx
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
+_BG_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="supabase-sync")
 
 
 def _supabase_headers() -> Optional[tuple[str, dict[str, str]]]:
@@ -111,3 +113,13 @@ def persist_billing_config(config_dump: dict[str, Any]) -> bool:
     except Exception as exc:
         logger.warning("Supabase billing_configs upsert error: %s", exc)
         return False
+
+
+def persist_audit_log_async(**kwargs: Any) -> None:
+    """Fire-and-forget audit persistence so HTTP responses never stall on remote DB latency."""
+    _BG_POOL.submit(persist_audit_log, **kwargs)
+
+
+def persist_billing_config_async(config_dump: dict[str, Any]) -> None:
+    """Fire-and-forget billing config upsert off the request hot path."""
+    _BG_POOL.submit(persist_billing_config, config_dump)

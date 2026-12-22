@@ -14,7 +14,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
-from app.db.repository import persist_audit_log, persist_billing_config
+from app.db.repository import persist_audit_log_async, persist_billing_config_async
 from app.graph.workflow import build_contract_workflow
 from app.guardrails import enforce_page_limit, enforce_rate_limit, validate_pdf_upload
 from app.parser.pdf_parser import render_page_to_png_bytes
@@ -96,7 +96,7 @@ async def analyze_deal(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Analysis pipeline failed: {exc}") from exc
 
-    persist_audit_log(
+    persist_audit_log_async(
         deal_id=resolved_deal_id,
         action="ANALYZE",
         actor="contractiq-engine",
@@ -157,14 +157,14 @@ async def approve_deal(thread_id: str, payload: ApprovalRequest) -> DealAnalysis
 
     status = result.get("status", "APPROVED")
     billing_cfg = result.get("billing_config")
-    persist_audit_log(
+    persist_audit_log_async(
         deal_id=result["deal_id"],
         action=payload.action,
         actor=payload.approved_by,
         note=f"HITL decision: {status}.",
     )
     if billing_cfg is not None:
-        persist_billing_config(billing_cfg.model_dump(mode="json"))
+        persist_billing_config_async(billing_cfg.model_dump(mode="json"))
 
     response = DealAnalysisResponse(
         thread_id=thread_id,

@@ -12,6 +12,7 @@ Flow:
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional, TypedDict
 
 from langgraph.checkpoint.memory import MemorySaver
@@ -69,18 +70,44 @@ def build_contract_workflow(
         extract_impl = extractor_fn
 
     def parse_docs(state: ContractIQState) -> dict[str, Any]:
-        parsed_docs: list[ParsedDocument] = []
-        for filename, pdf_bytes in state.get("raw_files", []):
-            parsed_docs.append(parse_pdf_bytes(pdf_bytes=pdf_bytes, filename=filename))
+        raw_files = state.get("raw_files", [])
+        if len(raw_files) <= 1:
+            parsed_docs = [parse_pdf_bytes(pdf_bytes=b, filename=fn) for fn, b in raw_files]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(raw_files))) as pool:
+                parsed_docs = list(pool.map(lambda item: parse_pdf_bytes(pdf_bytes=item[1], filename=item[0]), raw_files))
         return {"parsed_docs": parsed_docs, "retry_count": 0, "models_used": []}
+
+    def _run_parallel_extraction(
+        docs: list[ParsedDocument],
+        raw_lookup: dict[str, bytes],
+        force_pro: bool,
+        feedback: Optional[str],
+    ) -> tuple[list[ExtractedContractTerms], list[str]]:
+        if len(docs) <= 1:
+            results = [
+                extract_impl(doc, raw_lookup.get(doc.filename), force_pro, feedback)
+                for doc in docs
+            ]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(docs))) as pool:
+                results = list(
+                    pool.map(
+                        lambda doc: extract_impl(doc, raw_lookup.get(doc.filename), force_pro, feedback),
+                        docs,
+                    )
+                )
+        extracted = [r[0] for r in results]
+        models = [r[1] for r in results]
+        return extracted, models
 
     def extract_terms(state: ContractIQState) -> dict[str, Any]:
         raw_lookup = dict(state.get("raw_files", []))
-        extracted: list[ExtractedContractTerms] = []
         models: list[str] = list(state.get("models_used", []))
-        for doc in state["parsed_docs"]:
-            terms, model_name = extract_impl(doc, raw_lookup.get(doc.filename), False, None)
-            extracted.append(terms)
+        extracted, new_models = _run_parallel_extraction(
+            state["parsed_docs"], raw_lookup, False, None
+        )
+        for model_name in new_models:
             if model_name not in models:
                 models.append(model_name)
         return {"extracted_docs": extracted, "models_used": models}
@@ -101,11 +128,11 @@ def build_contract_workflow(
     def re_extract_pro(state: ContractIQState) -> dict[str, Any]:
         raw_lookup = dict(state.get("raw_files", []))
         feedback = "\n".join(i.message for i in state["validation"].issues)
-        extracted: list[ExtractedContractTerms] = []
         models: list[str] = list(state.get("models_used", []))
-        for doc in state["parsed_docs"]:
-            terms, model_name = extract_impl(doc, raw_lookup.get(doc.filename), True, feedback)
-            extracted.append(terms)
+        extracted, new_models = _run_parallel_extraction(
+            state["parsed_docs"], raw_lookup, True, feedback
+        )
+        for model_name in new_models:
             if model_name not in models:
                 models.append(model_name)
         return {

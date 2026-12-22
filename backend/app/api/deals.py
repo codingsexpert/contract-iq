@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Optional
 
@@ -16,7 +17,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
-from app.db.repository import persist_audit_log, persist_billing_config
+from app.db.repository import persist_audit_log_async, persist_billing_config_async
 from app.parser.pdf_parser import find_quote_evidence, parse_pdf_bytes, render_page_to_png_bytes
 from app.schemas.contract import (
     BillingCycle,
@@ -146,7 +147,7 @@ def _record_audit(
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
     )
-    persist_audit_log(
+    persist_audit_log_async(
         deal_id=deal_id,
         action=action,
         actor=actor,
@@ -363,9 +364,15 @@ async def get_sample_pdf(deal_id: str, filename: str) -> FileResponse:
     return FileResponse(path, media_type="application/pdf", filename=filename)
 
 
+@lru_cache(maxsize=32)
+def _render_cached_sample_png(filename: str, page_number: int) -> bytes:
+    path = (SAMPLE_DIR / filename).resolve()
+    return render_page_to_png_bytes(path.read_bytes(), page_number=page_number, dpi=150)
+
+
 @router.get("/samples/{deal_id}/page/{filename}/{page_number}")
 async def get_sample_pdf_page_image(deal_id: str, filename: str, page_number: int) -> Response:
-    """Render a 1-indexed PDF page to PNG so the UI overlays normalized bbox highlights cleanly."""
+    """Render a 1-indexed PDF page to PNG (cached in memory + browser) for instant tab switching."""
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
     meta = next((d for d in _SAMPLE_CATALOG if d.deal_id == deal_id), None)
@@ -375,10 +382,14 @@ async def get_sample_pdf_page_image(deal_id: str, filename: str, page_number: in
     if not path.exists() or path.parent != SAMPLE_DIR.resolve():
         raise HTTPException(status_code=404, detail="PDF file missing on disk.")
     try:
-        png_bytes = render_page_to_png_bytes(path.read_bytes(), page_number=page_number, dpi=150)
+        png_bytes = _render_cached_sample_png(filename, page_number)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return Response(content=png_bytes, media_type="image/png")
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.post("/samples/{deal_id}/load", response_model=DealAnalysisResponse)
@@ -500,7 +511,7 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
         entry["status"] = "APPROVED"
         entry["billing_config"] = billing_cfg
         entry["last_overrides"] = dict(new_overrides)
-        persist_billing_config(billing_cfg.model_dump(mode="json"))
+        persist_billing_config_async(billing_cfg.model_dump(mode="json"))
         _record_audit(
             deal_id=deal_id,
             action="APPROVE",

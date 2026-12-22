@@ -175,6 +175,19 @@ class GeminiContractExtractor:
         self.flash_model = settings.gemini_model_flash
         self.pro_model = settings.gemini_model_pro
         self._langfuse = _build_langfuse_client()
+        self._client: Any = None
+
+    def _get_client(self):
+        if self._client is None:
+            from google import genai
+            from google.genai import types
+
+            # Reuse a single HTTP/TLS client with a tight 15s timeout for fast failover.
+            self._client = genai.Client(
+                api_key=self.api_key,
+                http_options=types.HttpOptions(timeout=15000),
+            )
+        return self._client
 
     def _select_model(self, parsed_doc: ParsedDocument, force_pro: bool = False) -> str:
         if force_pro:
@@ -198,7 +211,6 @@ class GeminiContractExtractor:
         if not self.api_key:
             raise RuntimeError("GEMINI_API_KEY is not configured.")
 
-        from google import genai
         from google.genai import types
 
         primary_model = self._select_model(parsed_doc, force_pro=force_pro)
@@ -220,11 +232,7 @@ class GeminiContractExtractor:
         # Deduplicate while preserving order
         candidate_models = list(dict.fromkeys(candidate_models))
 
-        # 25s per-request timeout so overloaded models fail over quickly instead of hanging.
-        client = genai.Client(
-            api_key=self.api_key,
-            http_options=types.HttpOptions(timeout=25000),
-        )
+        client = self._get_client()
 
         doc_context = _format_document_context(parsed_doc)
         injection_hits = detect_prompt_injection(doc_context)
@@ -290,7 +298,7 @@ class GeminiContractExtractor:
                     )
                 ):
                     logger.warning("Model %s error (%s); trying fallback.", candidate, err_str[:120])
-                    time.sleep(1.0)
+                    time.sleep(0.25)
                     continue
                 raise
 
@@ -325,7 +333,6 @@ class GeminiContractExtractor:
                             "prompt_injection_hits": injection_hits,
                         },
                     )
-                self._langfuse.flush()
             except Exception:
                 pass
 
