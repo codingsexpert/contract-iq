@@ -31,15 +31,15 @@ const GROUP_MAP: Record<string, TermRow["group"]> = {
   effective_date: "Parties & Dates",
   end_date: "Parties & Dates",
   term_months: "Parties & Dates",
-  currency: "Pricing & Revenue",
-  billing_cycle: "Pricing & Revenue",
-  payment_terms_days: "Pricing & Revenue",
-  late_fee_percent: "Pricing & Revenue",
-  total_contract_value: "Pricing & Revenue",
-  annual_recurring_revenue: "Pricing & Revenue",
-  minimum_annual_commitment: "Pricing & Revenue",
-  auto_renew: "Renewal & Terms",
-  renewal_notice_days: "Renewal & Terms",
+  currency: "Pricing & Payment",
+  billing_cycle: "Pricing & Payment",
+  payment_terms_days: "Pricing & Payment",
+  late_fee_percent: "Pricing & Payment",
+  total_contract_value: "Pricing & Payment",
+  annual_recurring_revenue: "Pricing & Payment",
+  minimum_annual_commitment: "Pricing & Payment",
+  auto_renew: "Renewal",
+  renewal_notice_days: "Renewal",
 };
 
 const TERM_KEYS = Object.keys(GROUP_MAP) as (keyof typeof GROUP_MAP)[];
@@ -68,7 +68,6 @@ export default function ContractIQDashboard() {
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2600);
   }, []);
 
-  // Show friendly Cloud Run cold-start indicator if a request takes >2.5s
   useEffect(() => {
     if (!loading) {
       setSlowWake(false);
@@ -107,7 +106,7 @@ export default function ContractIQDashboard() {
           setActivePage(1);
           const firstField = firstDoc.payment_terms_days ?? firstDoc.customer_name;
           setHighlight(firstField?.evidence ?? null);
-          setHighlightLabel(firstField?.field_name ?? null);
+          setHighlightLabel(firstField?.field_name === "payment_terms_days" ? "Payment Terms" : "Customer");
         }
         await refreshAudit(dealId);
       } catch (err) {
@@ -128,7 +127,7 @@ export default function ContractIQDashboard() {
         if (preferred) void loadSample(preferred.deal_id);
       })
       .catch(() => {
-        setError(`Cannot reach ContractIQ API at ${API_URL}. Start FastAPI backend first.`);
+        setError(`Cannot reach ContractIQ API at ${API_URL}.`);
       });
   }, [loadSample]);
 
@@ -201,9 +200,9 @@ export default function ContractIQDashboard() {
       setDeal(updated);
       if (action === "APPROVE") {
         setRightTab("billing");
-        notify("Approved — billing schedule & Stripe JSON generated.");
+        notify("Approved — your billing plan is ready.");
       } else {
-        notify("Deal rejected and logged to audit trail.");
+        notify("Marked as rejected.");
       }
       if (isSampleDeal) await refreshAudit(deal.deal_id);
     } catch (err) {
@@ -240,39 +239,21 @@ export default function ContractIQDashboard() {
     return rows;
   }, [deal]);
 
-  // Power-user keyboard shortcuts: J/K to step extracted terms, Esc to clear highlight
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      const target = e.target as HTMLElement | null;
-      if (target && ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName)) return;
-      if (e.key === "Escape") {
-        setHighlight(null);
-        setHighlightLabel(null);
-        return;
-      }
-      if ((e.key === "j" || e.key === "k") && termRows.length > 0) {
-        e.preventDefault();
-        const currIdx = termRows.findIndex(
-          (r) =>
-            r.field.evidence?.source_doc_id === highlight?.source_doc_id &&
-            r.field.evidence?.verbatim_quote === highlight?.verbatim_quote
-        );
-        const delta = e.key === "j" ? 1 : -1;
-        const nextIdx =
-          currIdx === -1 ? 0 : (currIdx + delta + termRows.length) % termRows.length;
-        const next = termRows[nextIdx];
-        if (next.field.evidence) {
-          setRightTab("terms");
-          jumpToEvidence(next.field.evidence, next.field.field_name);
-        }
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [termRows, highlight, jumpToEvidence]);
-
   const overrideCount = Object.values(overrides).filter((v) => v.trim() !== "").length;
-  const riskScore = deal?.validation.risk_score ?? 0;
+  const conflictsCount = deal?.validation.conflicts.length ?? 0;
+  const issuesCount = deal?.validation.issues.length ?? 0;
+  const statusSummary =
+    deal?.status === "APPROVED"
+      ? { label: "Approved", detail: "Billing plan generated", tone: "text-emerald-700" }
+      : deal?.status === "REJECTED"
+      ? { label: "Rejected", detail: "No billing plan created", tone: "text-rose-700" }
+      : conflictsCount + issuesCount > 0
+      ? {
+          label: "Needs review",
+          detail: `${conflictsCount} conflict${conflictsCount === 1 ? "" : "s"} · ${issuesCount} issue${issuesCount === 1 ? "" : "s"}`,
+          tone: "text-amber-700",
+        }
+      : { label: "Ready to approve", detail: "No conflicts or math errors", tone: "text-emerald-700" };
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
@@ -285,17 +266,30 @@ export default function ContractIQDashboard() {
         onUploadFiles={(files) => void handleUploadFiles(files)}
       />
 
+      {/* Friendly 3-Step Guide Strip */}
+      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-1 px-5 pt-3 text-xs text-slate-500">
+        <span>
+          <strong className="font-semibold text-slate-800">1.</strong> Pick a sample or upload PDF
+        </span>
+        <span>
+          <strong className="font-semibold text-slate-800">2.</strong> Click any term to verify in the contract
+        </span>
+        <span>
+          <strong className="font-semibold text-slate-800">3.</strong> Click Approve to generate billing
+        </span>
+      </div>
+
       {slowWake && (
-        <div className="mx-auto mt-3 w-full max-w-[1600px] px-5">
+        <div className="mx-auto mt-3 w-full max-w-[1440px] px-5">
           <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 shadow-sm">
             <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-700" />
-            <span>Waking up Cloud Run API (scale-to-zero cold start takes a few seconds)...</span>
+            <span>Starting up the server (first load takes a few seconds)...</span>
           </div>
         </div>
       )}
 
       {error && (
-        <div className="mx-auto mt-3 w-full max-w-[1600px] px-5">
+        <div className="mx-auto mt-3 w-full max-w-[1440px] px-5">
           <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             <span>{error}</span>
@@ -303,9 +297,9 @@ export default function ContractIQDashboard() {
         </div>
       )}
 
-      {/* Split Review Workspace */}
-      <main className="mx-auto grid w-full max-w-[1600px] flex-1 grid-cols-1 gap-4 p-5 lg:grid-cols-12">
-        <section className="h-[calc(100vh-142px)] min-h-[540px] lg:col-span-6">
+      {/* Calm Side-by-Side Workspace */}
+      <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-4 p-5 pt-3 lg:grid-cols-12">
+        <section className="h-[calc(100vh-175px)] min-h-[520px] lg:col-span-6">
           <PdfEvidenceViewer
             apiUrl={API_URL}
             dealId={deal?.deal_id ?? ""}
@@ -323,62 +317,33 @@ export default function ContractIQDashboard() {
           />
         </section>
 
-        <section className="flex h-[calc(100vh-142px)] min-h-[540px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-6">
-          {/* Summary Strip */}
+        <section className="flex h-[calc(100vh-175px)] min-h-[520px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-6">
+          {/* Plain-English Status Header */}
           {deal && (
-            <div className="grid grid-cols-4 gap-2 border-b border-slate-200 bg-slate-50 p-3">
-              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                  Status
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-3">
+              <div>
+                <div className={`text-sm font-semibold ${statusSummary.tone}`}>
+                  {statusSummary.label}
                 </div>
-                <div className="mt-0.5 text-xs font-semibold text-slate-900">{deal.status}</div>
+                <div className="text-xs text-slate-500">{statusSummary.detail}</div>
               </div>
-              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                  Risk Score
-                </div>
-                <div
-                  className={`mt-0.5 text-xs font-semibold ${
-                    riskScore >= 0.5
-                      ? "text-rose-700"
-                      : riskScore > 0
-                      ? "text-amber-700"
-                      : "text-emerald-700"
-                  }`}
-                >
-                  {riskScore.toFixed(2)}
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                  Conflicts
-                </div>
-                <div className="mt-0.5 text-xs font-semibold text-slate-900">
-                  {deal.validation.conflicts.length}
-                </div>
-              </div>
-              <div className="rounded-lg border border-slate-200 bg-white px-3 py-2">
-                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
-                  Issues
-                </div>
-                <div className="mt-0.5 text-xs font-semibold text-slate-900">
-                  {deal.validation.issues.length}
-                </div>
+              <div className="text-right text-[11px] text-slate-500">
+                {deal.documents.length} document{deal.documents.length === 1 ? "" : "s"} analyzed
               </div>
             </div>
           )}
 
-          {/* Panel Tabs */}
+          {/* Clean Simple Tabs */}
           <div
-            className="flex items-center gap-1 border-b border-slate-200 bg-slate-50 px-3 pt-2"
+            className="flex items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-3 pt-1.5"
             role="tablist"
             aria-label="Review panels"
           >
             {[
-              { id: "terms", label: "Extracted Terms", icon: ListChecks },
-              { id: "billing", label: "Billing Schedule", icon: ReceiptText },
-              { id: "stripe", label: "Stripe JSON", icon: Clipboard },
-              { id: "audit", label: `Audit Log (${auditLogs.length})`, icon: History },
+              { id: "terms", label: "Terms", icon: ListChecks },
+              { id: "billing", label: "Billing Plan", icon: ReceiptText },
+              { id: "stripe", label: "Export JSON", icon: Clipboard },
+              { id: "audit", label: "History", icon: History },
             ].map((tab) => {
               const Icon = tab.icon;
               const active = rightTab === tab.id;
@@ -388,7 +353,7 @@ export default function ContractIQDashboard() {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setRightTab(tab.id as typeof rightTab)}
-                  className={`flex items-center gap-1.5 rounded-t-lg border-x border-t px-3 py-2 text-xs font-medium transition ${
+                  className={`flex items-center gap-1.5 rounded-t-lg border-x border-t px-3.5 py-2 text-xs font-medium transition ${
                     active
                       ? "border-slate-200 bg-white text-slate-900"
                       : "border-transparent text-slate-500 hover:text-slate-800"
@@ -433,7 +398,7 @@ export default function ContractIQDashboard() {
               onReviewerChange={setReviewer}
               onClearOverrides={() => {
                 setOverrides({});
-                notify("Cleared pending overrides.");
+                notify("Cleared edits.");
               }}
               onDecision={(action) => void handleDecision(action)}
             />
@@ -441,11 +406,10 @@ export default function ContractIQDashboard() {
         </section>
       </main>
 
-      {/* Subtle Toast Notification */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-lg"
+          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-lg"
         >
           <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
           <span>{toast}</span>
