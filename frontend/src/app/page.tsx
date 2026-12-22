@@ -186,10 +186,15 @@ export default function Page() {
 
   useEffect(() => {
     fetch(`${API_URL}/api/v1/samples`)
-      .then((r) => r.json())
-      .then((data: SampleDealMeta[]) => {
-        setSamples(data);
-        const preferred = data.find((d) => d.deal_id === "globex_conflict") ?? data[0];
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`API error (${r.status})`);
+        return r.json();
+      })
+      .then((data: unknown) => {
+        if (!Array.isArray(data)) throw new Error("Invalid API response for samples.");
+        const list = data as SampleDealMeta[];
+        setSamples(list);
+        const preferred = list.find((d) => d.deal_id === "globex_conflict") ?? list[0];
         if (preferred) void loadSample(preferred.deal_id);
       })
       .catch(() => setError(`Cannot reach ContractIQ API at ${API_URL}.`));
