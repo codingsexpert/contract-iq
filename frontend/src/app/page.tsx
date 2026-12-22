@@ -1,106 +1,124 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  Clipboard,
-  History,
-  ListChecks,
-  Loader2,
-  ReceiptText,
-  ShieldAlert,
-} from "lucide-react";
-import { ApprovalBar } from "@/components/ApprovalBar";
-import { AuditPanel } from "@/components/AuditPanel";
-import { BillingPanel } from "@/components/BillingPanel";
-import { DealHeader } from "@/components/DealHeader";
-import { PdfEvidenceViewer } from "@/components/PdfEvidenceViewer";
-import { TermsPanel, type TermRow } from "@/components/TermsPanel";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Sidebar, { type PanelTab } from "@/components/Sidebar";
+import Topbar from "@/components/Topbar";
+import PdfViewer from "@/components/PdfViewer";
+import BillingTruthCard from "@/components/BillingTruthCard";
+import ConflictCard, { type UiConflict } from "@/components/ConflictCard";
+import VerifiedTerms, { type VerifiedTermItem } from "@/components/VerifiedTerms";
+import { CheckIcon, AlertIcon } from "@/components/icons";
 import type {
   AuditEntry,
   ClauseEvidence,
   DealAnalysisResponse,
+  ExtractedField,
   SampleDealMeta,
 } from "@/types/contract";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
-const GROUP_MAP: Record<string, TermRow["group"]> = {
-  vendor_name: "Parties & Dates",
-  customer_name: "Parties & Dates",
-  effective_date: "Parties & Dates",
-  end_date: "Parties & Dates",
-  term_months: "Parties & Dates",
-  currency: "Pricing & Payment",
-  billing_cycle: "Pricing & Payment",
-  payment_terms_days: "Pricing & Payment",
-  late_fee_percent: "Pricing & Payment",
-  total_contract_value: "Pricing & Payment",
-  annual_recurring_revenue: "Pricing & Payment",
-  minimum_annual_commitment: "Pricing & Payment",
+const LABELS: Record<string, string> = {
+  vendor_name: "Vendor",
+  customer_name: "Customer",
+  effective_date: "Start Date",
+  end_date: "End Date",
+  term_months: "Term",
+  currency: "Currency",
+  billing_cycle: "Billing Cycle",
+  payment_terms_days: "Payment Terms",
+  late_fee_percent: "Late Fee",
+  total_contract_value: "Total Contract Value",
+  annual_recurring_revenue: "Annual Revenue",
+  minimum_annual_commitment: "Minimum Commitment",
+  auto_renew: "Auto-Renewal",
+  renewal_notice_days: "Renewal Notice",
+};
+
+const GROUPS: Record<string, VerifiedTermItem["group"]> = {
+  vendor_name: "Parties & dates",
+  customer_name: "Parties & dates",
+  effective_date: "Parties & dates",
+  end_date: "Parties & dates",
+  term_months: "Parties & dates",
+  currency: "Pricing & payment",
+  billing_cycle: "Pricing & payment",
+  payment_terms_days: "Pricing & payment",
+  late_fee_percent: "Pricing & payment",
+  total_contract_value: "Pricing & payment",
+  annual_recurring_revenue: "Pricing & payment",
+  minimum_annual_commitment: "Pricing & payment",
   auto_renew: "Renewal",
   renewal_notice_days: "Renewal",
 };
 
-const TERM_KEYS = Object.keys(GROUP_MAP) as (keyof typeof GROUP_MAP)[];
+function fmtValue(field: string, raw: unknown): string {
+  if (raw === null || raw === undefined || raw === "") return "—";
+  if (field === "payment_terms_days") return `Net ${raw} days`;
+  if (field === "renewal_notice_days") return `${raw} days notice`;
+  if (field === "term_months") return `${raw} months`;
+  if (field === "late_fee_percent") return `${raw}% / month`;
+  if (field === "auto_renew") return raw === true || raw === "true" ? "Yes" : "No";
+  if (
+    field === "total_contract_value" ||
+    field === "annual_recurring_revenue" ||
+    field === "minimum_annual_commitment"
+  ) {
+    const n = Number(raw);
+    return Number.isNaN(n) ? String(raw) : `$${n.toLocaleString()}`;
+  }
+  if (field === "billing_cycle") {
+    return String(raw)
+      .toLowerCase()
+      .replace(/_/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  return String(raw);
+}
 
-export default function ContractIQDashboard() {
+function downloadFile(filename: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export default function Page() {
   const [samples, setSamples] = useState<SampleDealMeta[]>([]);
   const [deal, setDeal] = useState<DealAnalysisResponse | null>(null);
   const [isSampleDeal, setIsSampleDeal] = useState(true);
   const [loading, setLoading] = useState(false);
-  const [slowWake, setSlowWake] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  const [activeTab, setActiveTab] = useState<PanelTab>("terms");
+  const [searchQuery, setSearchQuery] = useState("");
   const [activeDoc, setActiveDoc] = useState("");
   const [activePage, setActivePage] = useState(1);
   const [highlight, setHighlight] = useState<ClauseEvidence | null>(null);
   const [highlightLabel, setHighlightLabel] = useState<string | null>(null);
 
+  const [selectedConflictId, setSelectedConflictId] = useState<string>("");
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const [resolved, setResolved] = useState<Record<string, boolean>>({});
   const [overrides, setOverrides] = useState<Record<string, string>>({});
-  const [reviewer, setReviewer] = useState("mukesh@finance");
-  const [rightTab, setRightTab] = useState<"terms" | "billing" | "stripe" | "audit">("terms");
+  const [email, setEmail] = useState("mukesh@finance.com");
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
-  const [isDark, setIsDark] = useState(false);
-
-  useEffect(() => {
-    const saved = typeof window !== "undefined" ? window.localStorage.getItem("contractiq-theme") : null;
-    if (saved === "dark") {
-      setIsDark(true);
-      document.documentElement.classList.add("dark");
-    }
-  }, []);
-
-  const toggleTheme = useCallback(() => {
-    setIsDark((prev) => {
-      const next = !prev;
-      document.documentElement.classList.toggle("dark", next);
-      window.localStorage.setItem("contractiq-theme", next ? "dark" : "light");
-      return next;
-    });
-  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((curr) => (curr === msg ? null : curr)), 2600);
   }, []);
 
-  useEffect(() => {
-    if (!loading) {
-      setSlowWake(false);
-      return;
-    }
-    const timer = setTimeout(() => setSlowWake(true), 2500);
-    return () => clearTimeout(timer);
-  }, [loading]);
-
   const refreshAudit = useCallback(async (dealId: string) => {
     try {
       const r = await fetch(`${API_URL}/api/v1/deals/${encodeURIComponent(dealId)}/audit`);
       if (r.ok) setAuditLogs(await r.json());
     } catch {
-      // ignore transient fetch errors
+      // ignore transient error
     }
   }, []);
 
@@ -108,25 +126,38 @@ export default function ContractIQDashboard() {
     async (dealId: string) => {
       setLoading(true);
       setError(null);
-      setOverrides({});
       setHighlight(null);
       setHighlightLabel(null);
-      setRightTab("terms");
+      setOverrides({});
+      setActiveTab("terms");
       try {
         const resp = await fetch(`${API_URL}/api/v1/samples/${encodeURIComponent(dealId)}/load`, {
           method: "POST",
         });
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        if (!resp.ok) throw new Error(`API error (${resp.status})`);
         const data: DealAnalysisResponse = await resp.json();
         setDeal(data);
         setIsSampleDeal(true);
-        const firstDoc = data.documents[0];
+
+        const nextChoices: Record<string, string> = {};
+        const nextResolved: Record<string, boolean> = {};
+        data.validation.conflicts.forEach((c) => {
+          nextChoices[c.field_name] = "high";
+          nextResolved[c.field_name] = false;
+        });
+        setChoices(nextChoices);
+        setResolved(nextResolved);
+        setSelectedConflictId(data.validation.conflicts[0]?.field_name ?? "");
+
+        const firstDoc = data.documents[data.documents.length - 1] ?? data.documents[0];
         if (firstDoc) {
           setActiveDoc(firstDoc.source_doc_id);
           setActivePage(1);
-          const firstField = firstDoc.payment_terms_days ?? firstDoc.customer_name;
-          setHighlight(firstField?.evidence ?? null);
-          setHighlightLabel(firstField?.field_name === "payment_terms_days" ? "Payment Terms" : "Customer");
+          const firstEv = firstDoc.payment_terms_days?.evidence ?? firstDoc.customer_name?.evidence ?? null;
+          if (firstEv) {
+            setHighlight(firstEv);
+            setHighlightLabel(firstDoc.payment_terms_days ? "Payment Terms" : "Customer");
+          }
         }
         await refreshAudit(dealId);
       } catch (err) {
@@ -146,16 +177,16 @@ export default function ContractIQDashboard() {
         const preferred = data.find((d) => d.deal_id === "globex_conflict") ?? data[0];
         if (preferred) void loadSample(preferred.deal_id);
       })
-      .catch(() => {
-        setError(`Cannot reach ContractIQ API at ${API_URL}.`);
-      });
+      .catch(() => setError(`Cannot reach ContractIQ API at ${API_URL}.`));
   }, [loadSample]);
 
   async function handleUploadFiles(files: FileList) {
     setLoading(true);
     setError(null);
+    setHighlight(null);
+    setHighlightLabel(null);
     setOverrides({});
-    setRightTab("terms");
+    setActiveTab("terms");
     const formData = new FormData();
     formData.append("deal_id", `upload-${Date.now().toString().slice(-5)}`);
     Array.from(files).forEach((file) => formData.append("files", file));
@@ -166,40 +197,158 @@ export default function ContractIQDashboard() {
       });
       if (!resp.ok) {
         const body = await resp.json().catch(() => ({}));
-        throw new Error(body.detail || `Upload analysis failed (${resp.status})`);
+        throw new Error(body.detail || `Upload failed (${resp.status})`);
       }
       const data: DealAnalysisResponse = await resp.json();
       setDeal(data);
       setIsSampleDeal(false);
+      const nextChoices: Record<string, string> = {};
+      const nextResolved: Record<string, boolean> = {};
+      data.validation.conflicts.forEach((c) => {
+        nextChoices[c.field_name] = "high";
+        nextResolved[c.field_name] = false;
+      });
+      setChoices(nextChoices);
+      setResolved(nextResolved);
+      setSelectedConflictId(data.validation.conflicts[0]?.field_name ?? "");
       setActiveDoc(data.documents[0]?.source_doc_id ?? "");
       setActivePage(1);
-      setHighlight(null);
-      setHighlightLabel(null);
       setAuditLogs([]);
       notify(`Analyzed ${files.length} PDF document(s).`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to analyze uploaded PDF.");
+      setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleDecision(action: "APPROVE" | "REJECT") {
+  const uiConflicts: UiConflict[] = useMemo(() => {
+    if (!deal) return [];
+    return deal.validation.conflicts.map((c) => ({
+      id: c.field_name,
+      fieldName: c.field_name,
+      title: LABELS[c.field_name] ?? c.field_name,
+      reason: `${c.higher_doc_type.replace("_", " ")} overrides ${c.lower_doc_type.replace("_", " ")}`,
+      options: [
+        {
+          id: "low",
+          value: fmtValue(c.field_name, c.lower_value),
+          detail: c.lower_doc_id,
+          source: `${c.lower_doc_type.replace("_", " ")} · p.${c.lower_page ?? 1}`,
+          rawValue: c.lower_value,
+        },
+        {
+          id: "high",
+          value: fmtValue(c.field_name, c.higher_value),
+          detail: c.higher_doc_id,
+          source: `${c.higher_doc_type.replace("_", " ")} · p.${c.higher_page ?? 1}`,
+          rawValue: c.higher_value,
+          suggested: true,
+        },
+      ],
+    }));
+  }, [deal]);
+
+  const conflictFieldSet = useMemo(() => new Set(uiConflicts.map((c) => c.fieldName)), [uiConflicts]);
+
+  const verifiedItems: VerifiedTermItem[] = useMemo(() => {
+    if (!deal) return [];
+    const seen = new Map<string, VerifiedTermItem>();
+    for (const doc of deal.documents) {
+      for (const [key, label] of Object.entries(LABELS)) {
+        if (conflictFieldSet.has(key)) continue;
+        const fld = doc[key as keyof typeof doc] as ExtractedField | null | undefined;
+        if (fld && fld.value !== null && fld.value !== undefined) {
+          seen.set(key, {
+            key,
+            label,
+            value: fmtValue(key, fld.value),
+            source: `${doc.doc_type.replace("_", " ")} · p.${fld.evidence?.page_number ?? 1}`,
+            group: GROUPS[key],
+            evidence: fld.evidence,
+          });
+        }
+      }
+    }
+    const q = searchQuery.trim().toLowerCase();
+    return Array.from(seen.values()).filter(
+      (item) =>
+        !q ||
+        item.label.toLowerCase().includes(q) ||
+        item.value.toLowerCase().includes(q)
+    );
+  }, [deal, conflictFieldSet, searchQuery]);
+
+  const resolvedCount = uiConflicts.filter((c) => resolved[c.id]).length;
+  const allResolved = resolvedCount === uiConflicts.length;
+
+  const truthRows: Array<[string, string]> = useMemo(() => {
+    if (!deal) return [];
+    const base: Record<string, unknown> = { ...deal.validation.resolved_terms };
+    uiConflicts.forEach((c) => {
+      const opt = c.options.find((o) => o.id === choices[c.id]) ?? c.options[1];
+      base[c.fieldName] = opt.rawValue;
+    });
+    Object.entries(overrides).forEach(([k, v]) => {
+      if (v.trim() !== "") base[k] = v.trim();
+    });
+    const rows: Array<[string, string]> = [
+      ["Total Contract Value", fmtValue("total_contract_value", base.total_contract_value ?? base.annual_recurring_revenue ?? base.minimum_annual_commitment)],
+      ["Payment Terms", fmtValue("payment_terms_days", base.payment_terms_days)],
+      ["Billing Cycle", fmtValue("billing_cycle", base.billing_cycle)],
+      ["Start Date", fmtValue("effective_date", base.effective_date)],
+      ["End Date", fmtValue("end_date", base.end_date)],
+      ["Renewal Notice", fmtValue("renewal_notice_days", base.renewal_notice_days)],
+    ];
+    return rows;
+  }, [deal, uiConflicts, choices, overrides]);
+
+  function jumpToConflict(conflictId: string) {
+    setSelectedConflictId(conflictId);
+    if (!deal) return;
+    const raw = deal.validation.conflicts.find((c) => c.field_name === conflictId);
+    if (!raw) return;
+    const doc = deal.documents.find((d) => d.source_doc_id === raw.higher_doc_id);
+    const fld = doc?.[raw.field_name as keyof typeof doc] as ExtractedField | undefined;
+    if (fld?.evidence) {
+      setActiveDoc(fld.evidence.source_doc_id);
+      setActivePage(fld.evidence.page_number);
+      setHighlight(fld.evidence);
+      setHighlightLabel(LABELS[raw.field_name] ?? raw.field_name);
+    }
+  }
+
+  function acceptAll() {
+    const nextChoices: Record<string, string> = {};
+    const nextResolved: Record<string, boolean> = {};
+    uiConflicts.forEach((c) => {
+      nextChoices[c.id] = "high";
+      nextResolved[c.id] = true;
+    });
+    setChoices(nextChoices);
+    setResolved(nextResolved);
+  }
+
+  async function submitDecision(action: "APPROVE" | "REJECT") {
     if (!deal) return;
     setLoading(true);
     setError(null);
 
-    const parsedOverrides: Record<string, unknown> = {};
-    for (const [k, raw] of Object.entries(overrides)) {
-      if (raw.trim() === "") continue;
+    const payloadOverrides: Record<string, unknown> = {};
+    uiConflicts.forEach((c) => {
+      const opt = c.options.find((o) => o.id === choices[c.id]) ?? c.options[1];
+      payloadOverrides[c.fieldName] = opt.rawValue;
+    });
+    Object.entries(overrides).forEach(([k, raw]) => {
+      if (raw.trim() === "") return;
       if (raw.toLowerCase() === "true" || raw.toLowerCase() === "false") {
-        parsedOverrides[k] = raw.toLowerCase() === "true";
+        payloadOverrides[k] = raw.toLowerCase() === "true";
       } else if (!Number.isNaN(Number(raw)) && k !== "effective_date" && k !== "end_date") {
-        parsedOverrides[k] = Number(raw);
+        payloadOverrides[k] = Number(raw);
       } else {
-        parsedOverrides[k] = raw.trim();
+        payloadOverrides[k] = raw.trim();
       }
-    }
+    });
 
     const endpoint = isSampleDeal
       ? `${API_URL}/api/v1/samples/${encodeURIComponent(deal.deal_id)}/decision`
@@ -211,19 +360,14 @@ export default function ContractIQDashboard() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action,
-          approved_by: reviewer.trim() || "finance-reviewer",
-          overrides: Object.keys(parsedOverrides).length > 0 ? parsedOverrides : undefined,
+          approved_by: email.trim() || "finance-reviewer",
+          overrides: Object.keys(payloadOverrides).length ? payloadOverrides : undefined,
         }),
       });
       if (!resp.ok) throw new Error(`Decision failed (${resp.status})`);
       const updated: DealAnalysisResponse = await resp.json();
       setDeal(updated);
-      if (action === "APPROVE") {
-        setRightTab("billing");
-        notify("Approved — your billing plan is ready.");
-      } else {
-        notify("Marked as rejected.");
-      }
+      notify(action === "APPROVE" ? "Billing plan generated!" : "Deal rejected.");
       if (isSampleDeal) await refreshAudit(deal.deal_id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Decision failed.");
@@ -232,211 +376,407 @@ export default function ContractIQDashboard() {
     }
   }
 
-  const jumpToEvidence = useCallback((ev: ClauseEvidence | null | undefined, label?: string) => {
-    if (!ev) return;
-    setActiveDoc(ev.source_doc_id);
-    setActivePage(ev.page_number);
-    setHighlight(ev);
-    setHighlightLabel(label ?? null);
-  }, []);
-
-  const termRows: TermRow[] = useMemo(() => {
-    if (!deal) return [];
-    const rows: TermRow[] = [];
-    for (const doc of deal.documents) {
-      for (const key of TERM_KEYS) {
-        const fld = doc[key as keyof typeof doc];
-        if (fld && typeof fld === "object" && "field_name" in fld) {
-          rows.push({
-            docId: doc.source_doc_id,
-            docType: doc.doc_type,
-            field: fld,
-            group: GROUP_MAP[key],
-          });
-        }
-      }
-    }
-    return rows;
-  }, [deal]);
-
-  const overrideCount = Object.values(overrides).filter((v) => v.trim() !== "").length;
-  const conflictsCount = deal?.validation.conflicts.length ?? 0;
+  const customerName = String(deal?.validation.resolved_terms.customer_name ?? "");
+  const vendorName = String(deal?.validation.resolved_terms.vendor_name ?? "");
   const issuesCount = deal?.validation.issues.length ?? 0;
-  const statusSummary =
-    deal?.status === "APPROVED"
-      ? { label: "Approved", detail: "Billing plan generated", tone: "text-emerald-700 dark:text-emerald-400" }
-      : deal?.status === "REJECTED"
-      ? { label: "Rejected", detail: "No billing plan created", tone: "text-rose-700 dark:text-rose-400" }
-      : conflictsCount + issuesCount > 0
-      ? {
-          label: "Needs review",
-          detail: `${conflictsCount} conflict${conflictsCount === 1 ? "" : "s"} · ${issuesCount} issue${issuesCount === 1 ? "" : "s"}`,
-          tone: "text-amber-700 dark:text-amber-400",
-        }
-      : { label: "Ready to approve", detail: "No conflicts or math errors", tone: "text-emerald-700 dark:text-emerald-400" };
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100">
-      <DealHeader
-        samples={samples}
-        activeDealId={deal?.deal_id ?? ""}
-        isSampleDeal={isSampleDeal}
-        loading={loading}
-        isDark={isDark}
-        onToggleTheme={toggleTheme}
-        onSelectSample={(id) => void loadSample(id)}
-        onUploadFiles={(files) => void handleUploadFiles(files)}
-      />
+    <div className="appShell">
+      <Sidebar activeTab={activeTab} onSelectTab={setActiveTab} />
+      <div className="main">
+        <Topbar
+          customerName={customerName}
+          samples={samples}
+          activeDealId={deal?.deal_id ?? ""}
+          isSampleDeal={isSampleDeal}
+          loading={loading}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSelectSample={(id) => void loadSample(id)}
+          onUploadFiles={(files) => void handleUploadFiles(files)}
+        />
 
-      {/* Friendly 3-Step Guide Strip */}
-      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-1 px-5 pt-3 text-xs text-slate-500 dark:text-slate-400">
-        <span>
-          <strong className="font-semibold text-slate-800 dark:text-slate-200">1.</strong> Pick a sample or upload PDF
-        </span>
-        <span>
-          <strong className="font-semibold text-slate-800 dark:text-slate-200">2.</strong> Click any term to verify in the contract
-        </span>
-        <span>
-          <strong className="font-semibold text-slate-800 dark:text-slate-200">3.</strong> Click Approve to generate billing
-        </span>
+        {deal && (
+          <div className="dealHeader">
+            <div>
+              <h1>{customerName || deal.deal_id}</h1>
+              <p>
+                {vendorName ? `${vendorName} · ` : ""}
+                {deal.documents.length} document{deal.documents.length === 1 ? "" : "s"} analyzed
+              </p>
+            </div>
+            <span
+              className={
+                deal.status === "APPROVED" || (allResolved && issuesCount === 0)
+                  ? "statusPill success"
+                  : issuesCount > 0
+                  ? "statusPill danger"
+                  : "statusPill warning"
+              }
+            >
+              {deal.status === "APPROVED"
+                ? "Approved"
+                : !allResolved
+                ? `Needs review · ${uiConflicts.length - resolvedCount} conflicts`
+                : issuesCount > 0
+                ? `${issuesCount} issue${issuesCount === 1 ? "" : "s"} found`
+                : "Ready to approve"}
+            </span>
+          </div>
+        )}
+
+        {error && (
+          <div className="bannerAlert danger">
+            <AlertIcon size={15} /> {error}
+          </div>
+        )}
+
+        {loading && !deal && (
+          <div className="bannerAlert info">Loading contract intelligence workspace...</div>
+        )}
+
+        {deal && (
+          <div className="workspace">
+            <PdfViewer
+              apiUrl={API_URL}
+              dealId={isSampleDeal ? deal.deal_id : deal.thread_id}
+              isSampleDeal={isSampleDeal}
+              documents={deal.documents}
+              activeFilename={activeDoc}
+              activePage={activePage}
+              highlight={highlight}
+              highlightLabel={highlightLabel}
+              onSelectDocument={(fn) => {
+                setActiveDoc(fn);
+                setActivePage(1);
+              }}
+              onSelectPage={setActivePage}
+            />
+
+            <section className="reviewCol">
+              <div className="tabs" role="tablist">
+                {(
+                  [
+                    ["terms", "Terms"],
+                    ["billing", "Billing Plan"],
+                    ["stripe", "Export JSON"],
+                    ["audit", `History (${auditLogs.length})`],
+                  ] as [PanelTab, string][]
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    role="tab"
+                    aria-selected={activeTab === id}
+                    className={activeTab === id ? "tab active" : "tab"}
+                    onClick={() => setActiveTab(id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {activeTab === "terms" && (
+                <>
+                  <BillingTruthCard
+                    rows={truthRows}
+                    badgeText={
+                      deal.status === "APPROVED"
+                        ? "Approved"
+                        : uiConflicts.length === 0
+                        ? "Verified"
+                        : allResolved
+                        ? "Verified"
+                        : `${resolvedCount} of ${uiConflicts.length} resolved`
+                    }
+                    badgeTone={
+                      deal.status === "APPROVED" || allResolved
+                        ? "success"
+                        : issuesCount > 0
+                        ? "danger"
+                        : "warning"
+                    }
+                  />
+
+                  {issuesCount > 0 && (
+                    <section className="card">
+                      <div className="cardHead" style={{ marginBottom: 10 }}>
+                        <div>
+                          <p className="sectionLabel">Validation checks</p>
+                          <h2>{issuesCount} issue{issuesCount === 1 ? "" : "s"} detected</h2>
+                        </div>
+                        <span className="badge danger">Action needed</span>
+                      </div>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        {deal.validation.issues.map((issue, idx) => (
+                          <div key={`${issue.rule}-${idx}`} className="issueRow">
+                            <strong>[{issue.severity}]</strong> {issue.message}
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  {uiConflicts.length > 0 && (
+                    <section className="card">
+                      <div className="cardHead">
+                        <div>
+                          <p className="sectionLabel">Resolve conflicts</p>
+                          <h2>
+                            {resolvedCount} of {uiConflicts.length} resolved
+                          </h2>
+                        </div>
+                        <button className="textBtn" onClick={acceptAll}>
+                          Accept all suggestions
+                        </button>
+                      </div>
+                      <div className="progressBar">
+                        <div
+                          className={allResolved ? "progressFill done" : "progressFill"}
+                          style={{ width: `${(resolvedCount / uiConflicts.length) * 100}%` }}
+                        />
+                      </div>
+                      <div className="conflictList">
+                        {uiConflicts.map((conflict) => (
+                          <ConflictCard
+                            key={conflict.id}
+                            conflict={conflict}
+                            choice={choices[conflict.id] ?? "high"}
+                            resolved={Boolean(resolved[conflict.id])}
+                            active={selectedConflictId === conflict.id}
+                            onSelect={() => jumpToConflict(conflict.id)}
+                            onChoice={(optionId) =>
+                              setChoices((prev) => ({ ...prev, [conflict.id]: optionId }))
+                            }
+                            onAcceptSuggestion={() => {
+                              setChoices((prev) => ({ ...prev, [conflict.id]: "high" }));
+                              setResolved((prev) => ({ ...prev, [conflict.id]: true }));
+                            }}
+                            onConfirm={() =>
+                              setResolved((prev) => ({ ...prev, [conflict.id]: true }))
+                            }
+                            onReopen={() =>
+                              setResolved((prev) => ({ ...prev, [conflict.id]: false }))
+                            }
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  <VerifiedTerms
+                    items={verifiedItems}
+                    overrides={overrides}
+                    onOverrideChange={(k, v) => setOverrides((prev) => ({ ...prev, [k]: v }))}
+                    onJumpToEvidence={(ev, label) => {
+                      if (!ev) return;
+                      setActiveDoc(ev.source_doc_id);
+                      setActivePage(ev.page_number);
+                      setHighlight(ev);
+                      setHighlightLabel(label);
+                    }}
+                  />
+                </>
+              )}
+
+              {activeTab === "billing" && (
+                <section className="card">
+                  <div className="cardHead" style={{ marginBottom: 12 }}>
+                    <div>
+                      <p className="sectionLabel">Billing schedule</p>
+                      <h2>{deal.billing_config ? `${deal.billing_config.billing_cycle} schedule` : "Not generated yet"}</h2>
+                    </div>
+                    {deal.billing_config && (
+                      <button
+                        className="ghostBtn small"
+                        onClick={() => {
+                          const cfg = deal.billing_config!;
+                          const csv = [
+                            "period_index,label,amount,currency,payment_terms_days",
+                            ...cfg.schedule.map(
+                              (r) =>
+                                `${r.period_index},"${r.label}",${r.amount},${r.currency},${r.payment_terms_days}`
+                            ),
+                          ].join("\n");
+                          downloadFile(`${cfg.deal_id}-billing-schedule.csv`, csv, "text/csv");
+                          notify("Downloaded CSV.");
+                        }}
+                      >
+                        Download CSV
+                      </button>
+                    )}
+                  </div>
+                  {deal.billing_config ? (
+                    <table className="dataTable">
+                      <thead>
+                        <tr>
+                          <th>#</th>
+                          <th>Invoice</th>
+                          <th className="right">Amount</th>
+                          <th className="right">Terms</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {deal.billing_config.schedule.map((row) => (
+                          <tr key={row.period_index}>
+                            <td>{row.period_index}</td>
+                            <td>{row.label}</td>
+                            <td className="right">
+                              <strong>
+                                {row.currency} {Number(row.amount).toLocaleString()}
+                              </strong>
+                            </td>
+                            <td className="right">Net {row.payment_terms_days}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <p className="cardNote">Click Approve &amp; Generate below to create the schedule.</p>
+                  )}
+                </section>
+              )}
+
+              {activeTab === "stripe" && (
+                <section className="card">
+                  <div className="cardHead">
+                    <div>
+                      <p className="sectionLabel">Stripe / ERP payload</p>
+                      <h2>Export JSON</h2>
+                    </div>
+                    {deal.billing_config && (
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <button
+                          className="ghostBtn small"
+                          onClick={() => {
+                            downloadFile(
+                              `${deal.deal_id}-stripe-payload.json`,
+                              JSON.stringify(deal.billing_config!.stripe_payload, null, 2),
+                              "application/json"
+                            );
+                            notify("Downloaded JSON.");
+                          }}
+                        >
+                          Download
+                        </button>
+                        <button
+                          className="smallPrimaryBtn"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(
+                              JSON.stringify(deal.billing_config!.stripe_payload, null, 2)
+                            );
+                            notify("Copied JSON!");
+                          }}
+                        >
+                          Copy JSON
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  {deal.billing_config ? (
+                    <pre className="jsonPre">
+                      {JSON.stringify(deal.billing_config.stripe_payload, null, 2)}
+                    </pre>
+                  ) : (
+                    <p className="cardNote">Approve the deal first to emit the Stripe-ready payload.</p>
+                  )}
+                </section>
+              )}
+
+              {activeTab === "audit" && (
+                <section className="card">
+                  <div className="cardHead" style={{ marginBottom: 8 }}>
+                    <div>
+                      <p className="sectionLabel">Immutable audit trail</p>
+                      <h2>Review history</h2>
+                    </div>
+                  </div>
+                  {auditLogs.length === 0 ? (
+                    <p className="cardNote">No audit entries yet.</p>
+                  ) : (
+                    <div className="timeline">
+                      {auditLogs.map((log, i) => (
+                        <div key={`${log.created_at}-${i}`} className="timelineRow">
+                          <span className={i === 0 ? "timelineDot" : "timelineDot muted"} />
+                          <div>
+                            <strong>{log.action}</strong>
+                            <span>
+                              {log.actor}
+                              {log.field_name
+                                ? ` · ${log.field_name}: ${String(log.old_value)} → ${String(log.new_value)}`
+                                : log.note
+                                ? ` · ${log.note}`
+                                : ""}
+                            </span>
+                          </div>
+                          <span className="sourceChip">
+                            {new Date(log.created_at).toLocaleTimeString()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {deal.status === "APPROVED" && deal.billing_config && activeTab === "terms" && (
+                <section className="successBox">
+                  <span className="successIcon">
+                    <CheckIcon size={18} />
+                  </span>
+                  <div>
+                    <strong>Billing plan generated</strong>
+                    <p>
+                      {deal.billing_config.schedule.length} invoice(s) ready for{" "}
+                      {deal.billing_config.customer_name}. Approver: {deal.billing_config.approved_by}
+                    </p>
+                    <div className="successActions">
+                      <button className="smallPrimaryBtn" onClick={() => setActiveTab("billing")}>
+                        View Billing Plan
+                      </button>
+                      <button className="ghostBtn small" onClick={() => setActiveTab("stripe")}>
+                        Export JSON
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              <div className="stickyFooter">
+                <span className="footerProgress">
+                  {allResolved
+                    ? "All conflicts resolved"
+                    : `Resolve ${uiConflicts.length - resolvedCount} more to approve`}
+                </span>
+                <input
+                  className="emailInput"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  aria-label="Approver email"
+                />
+                <button
+                  className="ghostBtn"
+                  disabled={loading}
+                  onClick={() => void submitDecision("REJECT")}
+                >
+                  Reject
+                </button>
+                <button
+                  className="primaryBtn"
+                  disabled={loading || !allResolved}
+                  onClick={() => void submitDecision("APPROVE")}
+                  title={allResolved ? "Approve and generate" : "Resolve all conflicts first"}
+                >
+                  Approve &amp; Generate
+                </button>
+              </div>
+            </section>
+          </div>
+        )}
       </div>
 
-      {slowWake && (
-        <div className="mx-auto mt-3 w-full max-w-[1440px] px-5">
-          <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-700 dark:text-slate-300" />
-            <span>Starting up the server (first load takes a few seconds)...</span>
-          </div>
-        </div>
-      )}
-
-      {error && (
-        <div className="mx-auto mt-3 w-full max-w-[1440px] px-5">
-          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-            <ShieldAlert className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        </div>
-      )}
-
-      {/* Calm Side-by-Side Workspace */}
-      <main className="mx-auto grid w-full max-w-[1440px] flex-1 grid-cols-1 gap-4 p-5 pt-3 lg:grid-cols-12">
-        <section className="h-[calc(100vh-175px)] min-h-[520px] lg:col-span-6">
-          <PdfEvidenceViewer
-            apiUrl={API_URL}
-            dealId={isSampleDeal ? (deal?.deal_id ?? "") : (deal?.thread_id ?? "")}
-            isSampleDeal={isSampleDeal}
-            documents={deal?.documents ?? []}
-            activeFilename={activeDoc}
-            activePage={activePage}
-            highlight={highlight}
-            highlightLabel={highlightLabel}
-            onSelectDocument={(fn) => {
-              setActiveDoc(fn);
-              setActivePage(1);
-            }}
-            onSelectPage={setActivePage}
-          />
-        </section>
-
-        <section className="flex h-[calc(100vh-175px)] min-h-[520px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-6 dark:border-slate-800 dark:bg-slate-950">
-          {/* Plain-English Status Header */}
-          {deal && (
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/60">
-              <div>
-                <div className={`text-sm font-semibold ${statusSummary.tone}`}>
-                  {statusSummary.label}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  {statusSummary.detail}
-                </div>
-              </div>
-              <div className="text-right text-[11px] text-slate-500 dark:text-slate-400">
-                {deal.documents.length} document{deal.documents.length === 1 ? "" : "s"} analyzed
-              </div>
-            </div>
-          )}
-
-          {/* Clean Simple Tabs */}
-          <div
-            className="flex items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-3 pt-1.5 dark:border-slate-800 dark:bg-slate-900/60"
-            role="tablist"
-            aria-label="Review panels"
-          >
-            {[
-              { id: "terms", label: "Terms", icon: ListChecks },
-              { id: "billing", label: "Billing Plan", icon: ReceiptText },
-              { id: "stripe", label: "Export JSON", icon: Clipboard },
-              { id: "audit", label: "History", icon: History },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const active = rightTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setRightTab(tab.id as typeof rightTab)}
-                  className={`flex items-center gap-1.5 rounded-t-lg border-x border-t px-3.5 py-2 text-xs font-medium transition ${
-                    active
-                      ? "border-slate-200 bg-white text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-white"
-                      : "border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
-                  }`}
-                >
-                  <Icon className="h-3.5 w-3.5" />
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex-1 overflow-auto p-4">
-            {deal && rightTab === "terms" && (
-              <TermsPanel
-                deal={deal}
-                termRows={termRows}
-                loading={loading}
-                highlight={highlight}
-                overrides={overrides}
-                onOverrideChange={(field, value) =>
-                  setOverrides((prev) => ({ ...prev, [field]: value }))
-                }
-                onJumpToEvidence={jumpToEvidence}
-              />
-            )}
-            {deal && rightTab === "billing" && (
-              <BillingPanel mode="billing" config={deal.billing_config} onNotify={notify} />
-            )}
-            {deal && rightTab === "stripe" && (
-              <BillingPanel mode="stripe" config={deal.billing_config} onNotify={notify} />
-            )}
-            {deal && rightTab === "audit" && <AuditPanel logs={auditLogs} />}
-          </div>
-
-          {deal && (
-            <ApprovalBar
-              reviewer={reviewer}
-              status={deal.status}
-              loading={loading}
-              overrideCount={overrideCount}
-              onReviewerChange={setReviewer}
-              onClearOverrides={() => {
-                setOverrides({});
-                notify("Cleared edits.");
-              }}
-              onDecision={(action) => void handleDecision(action)}
-            />
-          )}
-        </section>
-      </main>
-
       {toast && (
-        <div
-          role="status"
-          className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-lg"
-        >
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
-          <span>{toast}</span>
+        <div className="toast" role="status">
+          <CheckIcon size={14} /> {toast}
         </div>
       )}
     </div>

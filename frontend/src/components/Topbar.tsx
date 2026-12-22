@@ -1,0 +1,121 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { MoonIcon, SearchIcon, SunIcon, UploadIcon } from "./icons";
+import type { SampleDealMeta } from "@/types/contract";
+
+type Theme = "light" | "dark";
+
+interface TopbarProps {
+  customerName: string;
+  samples: SampleDealMeta[];
+  activeDealId: string;
+  isSampleDeal: boolean;
+  loading: boolean;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  onSelectSample: (dealId: string) => void;
+  onUploadFiles: (files: FileList) => void;
+}
+
+export default function Topbar({
+  customerName,
+  samples,
+  activeDealId,
+  isSampleDeal,
+  loading,
+  searchQuery,
+  onSearchChange,
+  onSelectSample,
+  onUploadFiles,
+}: TopbarProps) {
+  const [theme, setTheme] = useState<Theme>("light");
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setTheme(document.documentElement.classList.contains("dark") ? "dark" : "light");
+  }, []);
+
+  function apply(next: Theme) {
+    setTheme(next);
+    document.documentElement.classList.toggle("dark", next === "dark");
+    try {
+      localStorage.setItem("contractiq-theme", next);
+    } catch {
+      // ignore storage issues
+    }
+  }
+
+  return (
+    <header className="topbar">
+      <div className="breadcrumb">
+        <span>Contracts</span>
+        <span className="crumbSep">/</span>
+        <strong>{customerName || "Select a deal"}</strong>
+      </div>
+
+      <div className="searchBox">
+        <SearchIcon size={15} />
+        <input
+          value={searchQuery}
+          onChange={(e) => onSearchChange(e.target.value)}
+          placeholder="Filter terms..."
+          aria-label="Filter terms"
+        />
+      </div>
+
+      <select
+        className="demoSelect"
+        value={isSampleDeal ? activeDealId : ""}
+        onChange={(e) => {
+          if (e.target.value) onSelectSample(e.target.value);
+        }}
+        disabled={loading}
+        aria-label="Sample deal"
+      >
+        {!isSampleDeal && <option value="">Uploaded Deal</option>}
+        {samples.map((s) => (
+          <option key={s.deal_id} value={s.deal_id}>
+            {s.title}
+          </option>
+        ))}
+      </select>
+
+      <div className="themeToggle" role="group" aria-label="Theme">
+        <button
+          className={theme === "light" ? "themeBtn active" : "themeBtn"}
+          onClick={() => apply("light")}
+        >
+          <SunIcon size={14} /> Light
+        </button>
+        <button
+          className={theme === "dark" ? "themeBtn active" : "themeBtn"}
+          onClick={() => apply("dark")}
+        >
+          <MoonIcon size={14} /> Dark
+        </button>
+      </div>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".pdf"
+        multiple
+        style={{ display: "none" }}
+        onChange={(e) => {
+          if (e.target.files && e.target.files.length > 0) {
+            onUploadFiles(e.target.files);
+            e.target.value = "";
+          }
+        }}
+      />
+      <button
+        className="primaryBtn"
+        disabled={loading}
+        onClick={() => fileInputRef.current?.click()}
+      >
+        <UploadIcon size={15} /> Upload Contract PDF
+      </button>
+    </header>
+  );
+}

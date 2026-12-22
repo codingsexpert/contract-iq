@@ -1,0 +1,227 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { ClauseEvidence, ExtractedContractTerms } from "@/types/contract";
+
+interface PdfViewerProps {
+  apiUrl: string;
+  dealId: string;
+  isSampleDeal: boolean;
+  documents: ExtractedContractTerms[];
+  activeFilename: string;
+  activePage: number;
+  highlight: ClauseEvidence | null;
+  highlightLabel?: string | null;
+  onSelectDocument: (filename: string) => void;
+  onSelectPage: (page: number) => void;
+}
+
+const RANK_ORDER: Record<string, number> = {
+  AMENDMENT: 1,
+  ORDER_FORM: 2,
+  MSA: 3,
+  UNKNOWN: 4,
+};
+
+const ZOOM_STEPS = [75, 100, 125, 150];
+
+export default function PdfViewer({
+  apiUrl,
+  dealId,
+  isSampleDeal,
+  documents,
+  activeFilename,
+  activePage,
+  highlight,
+  highlightLabel,
+  onSelectDocument,
+  onSelectPage,
+}: PdfViewerProps) {
+  const [zoom, setZoom] = useState(100);
+  const [imgLoaded, setImgLoaded] = useState(false);
+  const [imgError, setImgError] = useState(false);
+  const highlightRef = useRef<HTMLDivElement | null>(null);
+
+  const rankedDocs = [...documents].sort(
+    (a, b) => (RANK_ORDER[a.doc_type] ?? 4) - (RANK_ORDER[b.doc_type] ?? 4)
+  );
+  const activeDocObj = documents.find((d) => d.source_doc_id === activeFilename);
+  const totalPages = Math.max(1, activeDocObj?.page_count ?? 1);
+
+  const showHighlight =
+    Boolean(activeDocObj) &&
+    highlight !== null &&
+    highlight.source_doc_id === activeFilename &&
+    highlight.page_number === activePage &&
+    highlight.bbox_norm !== null;
+
+  const pageImageUrl = activeFilename
+    ? isSampleDeal
+      ? `${apiUrl}/api/v1/samples/${encodeURIComponent(dealId)}/page/${encodeURIComponent(
+          activeFilename
+        )}/${activePage}`
+      : `${apiUrl}/api/v1/deals/${encodeURIComponent(dealId)}/page/${encodeURIComponent(
+          activeFilename
+        )}/${activePage}`
+    : null;
+
+  useEffect(() => {
+    setImgLoaded(false);
+    setImgError(false);
+  }, [pageImageUrl]);
+
+  useEffect(() => {
+    if (showHighlight && imgLoaded && highlightRef.current) {
+      highlightRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [showHighlight, imgLoaded, highlight]);
+
+  function stepZoom(delta: -1 | 1) {
+    const idx = ZOOM_STEPS.indexOf(zoom);
+    const next = Math.max(0, Math.min(ZOOM_STEPS.length - 1, idx + delta));
+    setZoom(ZOOM_STEPS[next]);
+  }
+
+  return (
+    <section className="panel pdfPanel">
+      <div className="precedenceBar">
+        <span className="sectionLabel">Legal precedence</span>
+        <span className="precedenceText">Amendment &gt; Order Form &gt; MSA</span>
+      </div>
+
+      <div className="docTabs">
+        {rankedDocs.map((doc) => {
+          const active = doc.source_doc_id === activeFilename;
+          const rank = RANK_ORDER[doc.doc_type] ?? 3;
+          return (
+            <button
+              key={doc.source_doc_id}
+              className={active ? "docTab active" : "docTab"}
+              onClick={() => onSelectDocument(doc.source_doc_id)}
+            >
+              <span className="docRank">{rank}</span>
+              <span className="docTabText">
+                <span className="docFile">{doc.source_doc_id}</span>
+                <span className="docType">
+                  {doc.doc_type.replace("_", " ")}
+                  {doc.doc_type === "AMENDMENT"
+                    ? " · Highest"
+                    : doc.doc_type === "MSA"
+                    ? " · Base"
+                    : ""}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="pdfToolbar">
+        <button
+          className="toolBtn"
+          disabled={zoom <= ZOOM_STEPS[0]}
+          onClick={() => stepZoom(-1)}
+          aria-label="Zoom out"
+        >
+          −
+        </button>
+        <span>{zoom}%</span>
+        <button
+          className="toolBtn"
+          disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+          onClick={() => stepZoom(1)}
+          aria-label="Zoom in"
+        >
+          +
+        </button>
+        <span className="toolbarSep" />
+        <button
+          className="toolBtn"
+          disabled={activePage <= 1}
+          onClick={() => onSelectPage(Math.max(1, activePage - 1))}
+          aria-label="Previous page"
+        >
+          ‹
+        </button>
+        <span>
+          Page {activePage} of {totalPages}
+        </span>
+        <button
+          className="toolBtn"
+          disabled={activePage >= totalPages}
+          onClick={() => onSelectPage(Math.min(totalPages, activePage + 1))}
+          aria-label="Next page"
+        >
+          ›
+        </button>
+        <span className="toolbarRight">
+          {highlightLabel ? highlightLabel : activeDocObj?.doc_type.replace("_", " ") ?? ""}
+        </span>
+      </div>
+
+      <div className="pdfCanvas">
+        {pageImageUrl && !imgError ? (
+          <div
+            className="pdfImageWrap"
+            style={{
+              width: `${Math.round((640 * zoom) / 100)}px`,
+              maxWidth: zoom === 100 ? "100%" : "none",
+            }}
+          >
+            {!imgLoaded && <div className="pdfSkeleton">Rendering PDF page...</div>}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              key={pageImageUrl}
+              src={pageImageUrl}
+              alt={`${activeFilename} page ${activePage}`}
+              onLoad={() => setImgLoaded(true)}
+              onError={() => setImgError(true)}
+              style={{ display: imgLoaded ? "block" : "none" }}
+            />
+            {imgLoaded && showHighlight && highlight?.bbox_norm && (
+              <div
+                ref={highlightRef}
+                className="bboxHighlight"
+                style={{
+                  left: `${Math.max(0, highlight.bbox_norm.x0 * 100 - 0.3)}%`,
+                  top: `${Math.max(0, highlight.bbox_norm.y0 * 100 - 0.25)}%`,
+                  width: `${Math.min(
+                    100,
+                    Math.max((highlight.bbox_norm.x1 - highlight.bbox_norm.x0) * 100 + 0.6, 3)
+                  )}%`,
+                  height: `${Math.max(
+                    (highlight.bbox_norm.y1 - highlight.bbox_norm.y0) * 100 + 0.5,
+                    1.8
+                  )}%`,
+                }}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="pdfSkeleton" style={{ background: "var(--surface)", borderRadius: 8 }}>
+            {imgError ? "Could not render this PDF page." : "Select a contract to preview."}
+          </div>
+        )}
+      </div>
+
+      <div className="evidenceBar">
+        <div className="evidenceTop">
+          <strong>
+            {highlightLabel ? `${highlightLabel} · ` : ""}
+            {highlight?.source_doc_id ?? "Clause evidence"}
+          </strong>
+          <span>
+            {highlight
+              ? `Page ${highlight.page_number} · ${Math.round(
+                  highlight.confidence * 100
+                )}% confidence`
+              : "Click any term or conflict on the right"}
+          </span>
+        </div>
+        {highlight?.verbatim_quote && (
+          <p className="evidenceQuote">&ldquo;{highlight.verbatim_quote}&rdquo;</p>
+        )}
+      </div>
+    </section>
+  );
+}
