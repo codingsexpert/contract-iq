@@ -52,3 +52,18 @@ export const AlertIcon = ({ size = 16 }: IconProps) => (
 export const PencilIcon = ({ size = 14 }: IconProps) => (
   <svg {...base(size)}><path d="M17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1 1-5z" /></svg>
 );
+export const SparklesIcon = ({ size = 18 }: IconProps) => (
+  <svg {...base(size)}><path d="M12 3l1.9 5.3L19 10l-5.1 1.7L12 17l-1.9-5.3L5 10l5.1-1.7z" /><path d="M19 3v3M20.5 4.5h-3" /></svg>
+);
+export const ShieldIcon = ({ size = 16 }: IconProps) => (
+  <svg {...base(size)}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>
+);
+export const DiffIcon = ({ size = 16 }: IconProps) => (
+  <svg {...base(size)}><path d="M12 5v14M5 12h14" /><circle cx="6" cy="6" r="2" /><circle cx="18" cy="18" r="2" /></svg>
+);
+export const CpuIcon = ({ size = 16 }: IconProps) => (
+  <svg {...base(size)}><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4" /></svg>
+);
+export const SendIcon = ({ size = 15 }: IconProps) => (
+  <svg {...base(size)}><path d="M22 2 11 13" /><path d="M22 2l-7 20-4-9-9-4 20-7z" /></svg>
+);

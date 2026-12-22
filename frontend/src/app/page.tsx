@@ -7,6 +7,7 @@ import PdfViewer from "@/components/PdfViewer";
 import BillingTruthCard from "@/components/BillingTruthCard";
 import ConflictCard, { type UiConflict } from "@/components/ConflictCard";
 import VerifiedTerms, { type VerifiedTermItem } from "@/components/VerifiedTerms";
+import AiCopilotPanel from "@/components/AiCopilotPanel";
 import { CheckIcon, AlertIcon } from "@/components/icons";
 import type {
   AuditEntry,
@@ -532,6 +533,7 @@ export default function Page() {
                     ["terms", "Terms"],
                     ["billing", "Billing Plan"],
                     ["stripe", "Export JSON"],
+                    ["ai", "AI Copilot"],
                     ["audit", `History (${auditLogs.length})`],
                   ] as [PanelTab, string][]
                 ).map(([id, label]) => (
@@ -811,6 +813,21 @@ export default function Page() {
                     <p className="cardNote">Approve the deal first to emit the Stripe-ready payload.</p>
                   )}
                 </section>
+              )}
+
+              {activeTab === "ai" && (
+                <AiCopilotPanel
+                  apiUrl={API_URL}
+                  dealId={deal.deal_id}
+                  isSampleDeal={isSampleDeal}
+                  activeDealDocs={deal.documents.map((d) => d.source_doc_id)}
+                  onJumpToCitation={(ev, label) => {
+                    setActiveDoc(ev.source_doc_id);
+                    setActivePage(ev.page_number);
+                    setHighlight(ev);
+                    setHighlightLabel(label);
+                  }}
+                />
               )}
 
               {activeTab === "audit" && (

@@ -155,3 +155,148 @@ export interface AuditEntry {
   note: string | null;
   created_at: string;
 }
+
+export interface ClauseChunk {
+  id: string;
+  deal_id: string;
+  customer_name: string | null;
+  source_doc_id: string;
+  doc_type: DocumentType;
+  page_number: number;
+  section_title: string | null;
+  content: string;
+  bbox_norm: BoundingBox | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface RetrievalHit {
+  chunk: ClauseChunk;
+  bm25_score: number;
+  vector_score: number;
+  rrf_score: number;
+  rerank_score: number;
+  final_score: number;
+  citation_index: number;
+}
+
+export interface RagAnswerResponse {
+  question: string;
+  answer: string;
+  model_used: string;
+  retrieval_mode: string;
+  embedding_backend: string;
+  latency_ms: number;
+  citations: RetrievalHit[];
+  deals_searched: number;
+  chunks_searched: number;
+}
+
+export interface CalibratedFieldScore {
+  field_name: string;
+  source_doc_id: string;
+  raw_confidence: number;
+  calibrated_confidence: number;
+  field_penalty: number;
+  has_bbox_grounding: boolean;
+  routing_band: "auto_pass" | "spot_check" | "needs_review";
+}
+
+export interface CalibrationSummary {
+  deal_id: string;
+  temperature: number;
+  brier_score: number;
+  ece: number;
+  auto_pass_count: number;
+  spot_check_count: number;
+  needs_review_count: number;
+  fields: CalibratedFieldScore[];
+  note: string;
+}
+
+export interface AnomalyFinding {
+  field_name: string;
+  value: number;
+  baseline_median: number;
+  baseline_min: number;
+  baseline_max: number;
+  modified_z_score: number;
+  severity: "LOW" | "MEDIUM" | "HIGH";
+  method: string;
+  reason: string;
+}
+
+export interface AnomalyReport {
+  deal_id: string;
+  baseline_deal_count: number;
+  overall_anomaly_score: number;
+  findings: AnomalyFinding[];
+  summary: string;
+}
+
+export interface RiskTrapFinding {
+  rule: string;
+  risk_level: "LOW" | "MEDIUM" | "HIGH";
+  source_doc_id: string;
+  doc_type: DocumentType;
+  page_number: number;
+  excerpt: string;
+  explanation: string;
+}
+
+export interface ClauseDiffItem {
+  topic: string;
+  status: "ADDED" | "MODIFIED" | "SUPERSEDED" | "UNCHANGED";
+  risk_level: "LOW" | "MEDIUM" | "HIGH";
+  similarity: number;
+  lower_doc_id: string | null;
+  lower_doc_type: DocumentType | null;
+  lower_excerpt: string | null;
+  higher_doc_id: string;
+  higher_doc_type: DocumentType;
+  higher_excerpt: string;
+  risk_flags: string[];
+  impact_note: string;
+}
+
+export interface SemanticDiffReport {
+  deal_id: string;
+  documents_compared: string[];
+  diff_items: ClauseDiffItem[];
+  risk_traps: RiskTrapFinding[];
+  summary: string;
+}
+
+export interface ContextCacheStats {
+  hits: number;
+  misses: number;
+  skipped_short_docs: number;
+  local_entries: number;
+  live_remote_caches: number;
+  estimated_tokens_saved: number;
+  min_chars_for_remote_cache: number;
+}
+
+export interface AgentStepTrace {
+  agent: string;
+  role: string;
+  status: "OK" | "WARNING" | "FLAGGED";
+  latency_ms: number;
+  summary: string;
+  findings: string[];
+}
+
+export interface MultiAgentReport {
+  deal_id: string;
+  verdict: "PASS" | "PASS_WITH_WARNINGS" | "NEEDS_HUMAN_REVIEW";
+  faithfulness_score: number;
+  total_latency_ms: number;
+  steps: AgentStepTrace[];
+  context_cache: ContextCacheStats;
+}
+
+export interface FeedbackStats {
+  total_examples: number;
+  by_field: Record<string, number>;
+  by_doc_type: Record<string, number>;
+  active_few_shot_enabled: boolean;
+}

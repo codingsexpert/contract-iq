@@ -557,6 +557,85 @@ strong, .truthItem strong, .timelineRow strong { font-variant-numeric: tabular-n
   box-shadow: var(--shadow);
 }
 
+/* ============ AI Copilot panel ============ */
+.aiStack { display: flex; flex-direction: column; gap: 12px; }
+.aiSubTabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.aiSubTab {
+  display: inline-flex; align-items: center; gap: 6px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text-muted); font-size: 12.5px; font-weight: 600;
+  padding: 6px 11px; border-radius: 9px;
+}
+.aiSubTab:hover { background: var(--surface-hover); color: var(--text); }
+.aiSubTab.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.scopeToggle {
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--text-muted); cursor: pointer; white-space: nowrap;
+}
+.ragForm { display: flex; gap: 8px; }
+.ragInput {
+  flex: 1; min-width: 0;
+  background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 9px;
+  padding: 8px 12px; font-size: 13px; outline: none;
+}
+.ragInput:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.presetRow { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.presetChip {
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-muted);
+  font-size: 11.5px; font-weight: 500; padding: 4px 10px; border-radius: 999px;
+}
+.presetChip:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.ragAnswerBox {
+  margin-top: 14px; padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.ragMetaRow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ragAnswerText {
+  margin: 0; white-space: pre-wrap;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 12px; font-size: 13px; line-height: 1.55;
+}
+.citationList, .aiList { display: flex; flex-direction: column; gap: 8px; }
+.citationCard {
+  text-align: left; width: 100%;
+  border: 1px solid var(--border); background: var(--surface);
+  border-radius: 10px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.citationCard.clickable:hover { border-color: var(--accent); background: var(--surface-hover); }
+.citationHead, .aiRowHead {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.citationSnippet { margin: 0; font-size: 12px; color: var(--text-muted); line-height: 1.45; }
+.scoreRow {
+  display: flex; flex-wrap: wrap; gap: 10px;
+  font-size: 11px; color: var(--text-faint); font-variant-numeric: tabular-nums;
+}
+.scoreRow strong { color: var(--accent); margin-left: auto; }
+.aiStatGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.aiStat {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.aiStat span { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-faint); font-weight: 600; }
+.aiStat strong { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.aiRowCard {
+  border: 1px solid var(--border); background: var(--surface-2);
+  border-radius: 10px; padding: 11px 12px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.aiRowCard p { margin: 0; font-size: 12.5px; color: var(--text-muted); }
+.diffExcerpt {
+  font-size: 12px; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px;
+}
+.diffExcerpt span { font-weight: 600; color: var(--accent); }
+.agentFindingList { margin: 2px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-muted); display: flex; flex-direction: column; gap: 3px; }
+
 /* ============ Responsive ============ */
 @media (max-width: 1180px) {
   .workspace { grid-template-columns: 1fr; }

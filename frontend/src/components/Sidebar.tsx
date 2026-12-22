@@ -6,9 +6,10 @@ import {
   FileIcon,
   HistoryIcon,
   ReceiptIcon,
+  SparklesIcon,
 } from "./icons";
 
-export type PanelTab = "terms" | "billing" | "stripe" | "audit";
+export type PanelTab = "terms" | "billing" | "stripe" | "audit" | "ai";
 
 interface SidebarProps {
   activeTab: PanelTab;
@@ -20,6 +21,7 @@ const navItems: { label: string; tab: PanelTab; Icon: typeof FileIcon }[] = [
   { label: "Contracts", tab: "terms", Icon: FileIcon },
   { label: "Billing Plans", tab: "billing", Icon: ReceiptIcon },
   { label: "Exports", tab: "stripe", Icon: DownloadIcon },
+  { label: "AI Copilot", tab: "ai", Icon: SparklesIcon },
   { label: "History", tab: "audit", Icon: HistoryIcon },
 ];
 
@@ -35,6 +37,7 @@ export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
             (label === "Contracts" && activeTab === "terms") ||
             (label === "Billing Plans" && activeTab === "billing") ||
             (label === "Exports" && activeTab === "stripe") ||
+            (label === "AI Copilot" && activeTab === "ai") ||
             (label === "History" && activeTab === "audit");
           return (
             <button

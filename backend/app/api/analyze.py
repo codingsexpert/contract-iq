@@ -105,6 +105,15 @@ async def analyze_deal(
         actor="contractiq-engine",
         note=f"Analyzed {len(raw_files)} uploaded PDF(s).",
     )
+    from app.api.deals import _DEAL_STORE
+
+    _DEAL_STORE[resolved_deal_id] = {
+        "deal_id": resolved_deal_id,
+        "documents": result.get("extracted_docs", []),
+        "validation": result["validation"],
+        "status": "NEEDS_REVIEW",
+        "billing_config": result.get("billing_config"),
+    }
     if result.get("parsed_docs"):
         parsed_docs_snapshot = result["parsed_docs"]
         extracted_docs_snapshot = result.get("extracted_docs")
