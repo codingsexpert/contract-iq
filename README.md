@@ -35,12 +35,13 @@ ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **
 - **Production Guardrails & Security:** `%PDF-` magic-bytes check, `10 MB` file-size cap, `50`-page limit enforced before LLM calls, per-IP sliding-window rate limiting, XML-delimited prompt-injection detection, locked CORS, and Supabase Row Level Security (RLS).
 - **Observability & Auditability:** Non-blocking Supabase persistence (`billing_configs`, `audit_logs`), Langfuse telemetry (`model`, `latency_ms`, `input_tokens`, `output_tokens`, `prompt_injection_hits`), CSV billing schedules, and Stripe/ERP-ready JSON export.
 - **Human-Friendly Review Console:** Next.js 15 workspace with Light/Dark themes, equal-width precedence doc tabs, live `Final Billing Truth` summary card, `ConflictCard` decision flow, collapsible `Agreed across documents` accordions, zoomable PDF viewer with cached page rendering, **AI Copilot** tab, and real-time review history.
-- **Hybrid RAG & `pgvector` Cross-Contract Search (`/api/v1/rag/*`):** Clause-aware chunking + Gemini `gemini-embedding-001` (768-dim, offline hash fallback) + Okapi **BM25** + dense cosine similarity + **Reciprocal Rank Fusion (RRF)** + reranking + cross-deal diversity, with additive Supabase `pgvector` + FTS migration (`schema_v2_pgvector.sql`).
-- **Active Learning Feedback Loop & Confidence Calibration (`/api/v1/ai/feedback`, `/calibration/{id}`):** Human HITL overrides become dynamic few-shot prompt examples; temperature scaling (`Brier`, `ECE`) routes fields into `auto_pass`, `spot_check`, and `needs_review` bands.
-- **Anomaly Detection & Semantic Clause Diffing (`/api/v1/ai/anomalies/{id}`, `/diff/{id}`):** Modified Z-Score (MAD) + policy outlier checks flag unusual Net terms, unit pricing, or notice windows; semantic redlining flags `SUPERSEDED`/`MODIFIED`/`ADDED` clauses and commercial billing traps (price uplift caps, CPI escalators, uncapped overages).
-- **4-Agent LangGraph Audit & Gemini Context Caching (`/api/v1/ai/multi-agent/{id}`, `/cache-stats`):** Specialized `classifier_agent → pricing_table_agent → legal_risk_agent → critic_verifier_agent` pipeline with faithfulness scoring and SHA-256 keyed Context Caching for repeated large MSAs.
-- **LLM-as-a-Judge & Regression Gate (`evals/llm_judge.py`):** Evaluates faithfulness, reasoning clarity, citation grounding, and hallucination (1–5 rubric) with CI regression gating via `--with-judge --regression-gate`.
-- **MCP Server (`/api/v1/mcp` & `backend/mcp_server.py`):** Exposes 7 ContractIQ tools (`list_deals`, `get_billing_terms`, `get_open_conflicts`, `ask_contracts`, `get_deal_risks_and_anomalies`, `get_clause_diff`, `run_multi_agent_audit`) over both HTTP JSON-RPC 2.0 and optional stdio `FastMCP`.
+- **Hybrid RAG & `pgvector` HNSW Search (`/api/v1/rag/*`):** Clause-aware chunking + Gemini `gemini-embedding-001` (768-dim, offline hash fallback) + precomputed `BM25Index` with B2B billing query expansion + live Supabase **`pgvector` HNSW RPC** (`match_contract_clauses`) + **Reciprocal Rank Fusion (RRF)** + reranking + cross-deal diversity + cold-start hydration + 5-min TTL answer cache + citation grounding verifier (`schema_v2_pgvector.sql`).
+- **Active Learning Feedback Loop & Self-Fitting Calibration (`/api/v1/ai/feedback`, `/calibration/{id}`):** Human HITL overrides persist in Supabase (`extraction_feedback`), hydrate across cold starts, and inject doc-type-aware dynamic few-shot examples into extraction prompts; pure-Python **NLL-minimizing temperature scaling** (`Brier`, `ECE`) routes fields into `auto_pass`, `spot_check`, and `needs_review` bands.
+- **Anomaly Detection & Semantic Clause Diffing (`/api/v1/ai/anomalies/{id}`, `/diff/{id}`):** Modified Z-Score (MAD) + policy outlier checks flag unusual Net terms, unit pricing, or notice windows; semantic redlining with cached page text & singleton embedder flags `SUPERSEDED`/`MODIFIED`/`ADDED` clauses and commercial billing traps (price uplift caps, CPI escalators, uncapped overages).
+- **Parallel 4-Agent LangGraph Audit & Context Caching (`/api/v1/ai/multi-agent/{id}`, `/cache-stats`):** Parallel fan-out/fan-in pipeline (`classifier_agent → [pricing_table_agent || legal_risk_agent] → critic_verifier_agent`) using `operator.add` state reducer, faithfulness scoring, and SHA-256 keyed Gemini Context Caching for repeated large MSAs (`≥16k` chars).
+- **Unified AI Insights Endpoint (`/api/v1/ai/insights/{id}`):** Single-roundtrip endpoint bundling calibration, anomalies, semantic diff, and feedback stats paired with a client-side `Map` cache in `AiCopilotPanel`.
+- **LLM-as-a-Judge & Regression Gate (`evals/llm_judge.py`):** Evaluates faithfulness, reasoning clarity, citation grounding, and hallucination (catching fabricated `$` figures, `%` rates, and `Net` terms on a 1–5 rubric) with CI regression gating via `--with-judge --regression-gate`.
+- **MCP Server (`/api/v1/mcp` & `backend/mcp_server.py`):** Exposes 7 ContractIQ tools (`list_deals`, `get_billing_terms`, `get_open_conflicts`, `ask_contracts`, `get_deal_risks_and_anomalies`, `get_clause_diff`, `run_multi_agent_audit`) over both live HTTP JSON-RPC 2.0 (with `_meta.latency_ms`) and optional stdio `FastMCP`.
 
 ---
 
@@ -55,7 +56,10 @@ flowchart TD
     E --> F["Pure-Python Validator & Conflict Engine (MSA < Order Form < Amendment)"]
     F -->|"Math / Date error (max 1 retry)"| D
     F --> G["LangGraph HITL Interrupt (Side-by-Side PDF Review UI)"]
-    G -->|"Resolve / Custom Override / Idempotent Approve"| H["Async Supabase Audit Log + Billing Schedule CSV + Stripe JSON"]
+    G -->|"Resolve / Custom Override / Idempotent Approve"| H["Async Supabase Audit Log + Feedback Flywheel + Billing CSV + Stripe JSON"]
+    E --> I["Hybrid RAG (pgvector HNSW + BM25Index + RRF + Rerank + TTL Cache)"]
+    E --> J["Parallel Audit: Classifier -> [Pricing || Legal Risk] -> Critic"]
+    I --> K["MCP Server (/api/v1/mcp JSON-RPC 2.0 & stdio FastMCP)"]
 ```
 
 ---
@@ -87,6 +91,18 @@ Measured via `backend/evals/run_evals.py` using live Gemini extraction with dete
 | **Cross-Doc Conflict Recall** | **100.0%** |
 | **Math Error Detection Recall** | **100.0%** |
 | **Citation Grounding Rate (bbox)** | **100.0%** |
+
+### Latency & Optimization Benchmarks (Live Cloud Run + Local)
+
+| Endpoint / Flow | Before Optimization | After Optimization | Key Technique |
+| :--- | :--- | :--- | :--- |
+| `GET /api/v1/ai/anomalies/{id}` (local warm) | `1,013.4 ms` | **`11.5 ms`** (**88×**) | Cached PyMuPDF parses & baseline |
+| `GET /api/v1/ai/insights/{id}` (4 panels, Cloud Run warm) | `~2,157 ms` (4 calls) | **`22.1 ms` server** (**91×**) | Single-roundtrip endpoint + client `Map` cache |
+| `POST /api/v1/ai/multi-agent/{id}` (local warm) | `698.6 ms` | **`29.3 ms`** (**24×**) | Parallel LangGraph fan-out/fan-in + cached text |
+| `GET /api/v1/rag/stats` (Cloud Run cold start) | `4.91 s` | **`2.58 s`** | Direct Supabase `pgvector` hydration (0 re-embedding) |
+| `POST /api/v1/rag/ask` (Cloud Run cached) | `2,150 ms` + tokens | **`0.0 ms` server** | 5-min TTL answer cache + singleton `genai.Client` |
+| `POST /api/v1/mcp` JSON-RPC `get_billing_terms` | — | **`0.4 ms` server** | Shared cached validation + `_meta.latency_ms` |
+| Full `pytest` suite | `26.35 s` (46 tests) | **`4.35 s`** (51 tests, **6×**) | Shared caches & zero redundant PDF parsing |
 
 The synthetic benchmark suite in `sample_contracts/` and `backend/evals/ground_truth/` covers **8 deals (12 PDFs)**, including clean deals, multi-document overrides (MSA / Order Form / Amendment), line-item sum and `qty × unit_price` mismatches, tiered usage commitments, multi-year EUR quarterly contracts, and an image-only scanned PDF that triggers Vision fallback.
 
