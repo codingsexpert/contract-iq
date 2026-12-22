@@ -9,8 +9,10 @@ from pydantic import BaseModel, Field
 
 from app.ai.anomaly import AnomalyReport, detect_deal_anomalies
 from app.ai.calibration import CalibrationSummary, calibrate_deal
+from app.ai.context_cache import ContextCacheStats, get_context_cache_manager
 from app.ai.feedback import FeedbackExample, FeedbackStats, get_feedback_store
 from app.ai.semantic_diff import SemanticDiffReport, compute_semantic_diff
+from app.graph.multi_agent import MultiAgentReport, run_multi_agent_review
 from app.schemas.contract import DocumentType
 
 router = APIRouter(prefix="/api/v1/ai", tags=["ai-intelligence"])
@@ -119,3 +121,28 @@ async def get_semantic_diff(deal_id: str) -> SemanticDiffReport:
         raw_pdf_lookup=raw_lookup,
         use_live_embeddings=False,
     )
+
+
+@router.post("/multi-agent/{deal_id}", response_model=MultiAgentReport)
+async def run_multi_agent(deal_id: str) -> MultiAgentReport:
+    """Execute the 4-agent LangGraph audit pipeline (Classifier -> Pricing -> Risk -> Critic)."""
+    from app.api.analyze import _UPLOADED_PDF_CACHE
+
+    docs, validation = _resolve_deal_docs(deal_id)
+    raw_lookup = None
+    for tid, (_, file_map) in _UPLOADED_PDF_CACHE.items():
+        if tid.startswith(deal_id):
+            raw_lookup = file_map
+            break
+    return run_multi_agent_review(
+        deal_id=deal_id,
+        documents=docs,
+        validation=validation,
+        raw_pdf_lookup=raw_lookup,
+    )
+
+
+@router.get("/cache-stats", response_model=ContextCacheStats)
+async def get_cache_stats() -> ContextCacheStats:
+    """Return Gemini Context Caching telemetry."""
+    return get_context_cache_manager().get_stats()

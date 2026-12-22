@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from app.ai.context_cache import get_context_cache_manager
 from app.ai.feedback import get_feedback_store
 from app.config import get_settings
 from app.guardrails import detect_prompt_injection
@@ -251,13 +252,34 @@ class GeminiContractExtractor:
             + doc_context
             + "\n</untrusted_contract_document>"
         )
+        # Track/reuse Gemini Context Cache for repeated large MSA templates (>= 16k chars)
+        cached_content_name, cache_status = get_context_cache_manager().lookup_or_register(
+            label=parsed_doc.filename,
+            content=doc_context,
+            model=primary_model,
+            client=client,
+        )
         if validation_feedback:
             prompt += (
                 "\n\nPREVIOUS EXTRACTION VALIDATION ERRORS (FIX CAREFULLY):\n"
                 + validation_feedback
             )
 
-        contents: list[Any] = [prompt]
+        config_kwargs: dict[str, Any] = {
+            "response_mime_type": "application/json",
+            "response_schema": _RawContractExtraction,
+            "temperature": 0.0,
+        }
+        if cached_content_name:
+            config_kwargs["cached_content"] = cached_content_name
+            effective_prompt = (
+                _EXTRACTION_PROMPT
+                + get_feedback_store().get_few_shot_block(limit=4)
+                + "\n\nAnalyze the cached contract document and return structured JSON."
+            )
+            contents = [effective_prompt]
+        else:
+            contents = [prompt]
         # Attach PNG bytes ONLY for pages flagged for Vision fallback.
         if pdf_bytes and parsed_doc.vision_fallback_pages:
             for page_num in parsed_doc.vision_fallback_pages[:5]:
@@ -272,14 +294,17 @@ class GeminiContractExtractor:
         t_start = time.perf_counter()
         for candidate in candidate_models:
             try:
+                per_call_kwargs = dict(config_kwargs)
+                # Remote cached_content is bound to the exact model it was created for.
+                if candidate != primary_model and "cached_content" in per_call_kwargs:
+                    per_call_kwargs.pop("cached_content", None)
+                    fallback_contents = [prompt] + contents[1:]
+                else:
+                    fallback_contents = contents
                 response = client.models.generate_content(
                     model=candidate,
-                    contents=contents,
-                    config=types.GenerateContentConfig(
-                        response_mime_type="application/json",
-                        response_schema=_RawContractExtraction,
-                        temperature=0.0,
-                    ),
+                    contents=fallback_contents,
+                    config=types.GenerateContentConfig(**per_call_kwargs),
                 )
                 model_name = candidate
                 break
@@ -339,6 +364,7 @@ class GeminiContractExtractor:
                             "input_tokens": input_tokens,
                             "output_tokens": output_tokens,
                             "prompt_injection_hits": injection_hits,
+                            "context_cache_status": cache_status,
                         },
                     )
             except Exception:
