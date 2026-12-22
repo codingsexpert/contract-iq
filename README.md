@@ -13,38 +13,15 @@ ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **
 
 ## Architecture
 
-```text
-PDF Upload (MSA / Order Form / Amendment)
-        │
-        ▼
-1. Hybrid Layout-Aware Parser
-   PyMuPDF (text + tables + normalized bboxes)
-   └── Gemini Vision fallback (scanned / messy pages)
-        │
-        ▼
-2. Document Classifier & Hierarchy Resolver
-   Orders documents: MSA < Order Form < Amendment
-        │
-        ▼
-3. Section-Targeted Structured Extraction
-   Gemini Flash / Pro + Pydantic v2 strict schema
-   Every field returns: { value, quote, page, bbox_norm, confidence }
-        │
-        ▼
-4. Deterministic Validation & Conflict Engine (Pure Python)
-   • Math checks (line items vs TCV, annual vs monthly)
-   • Date sanity checks (effective < end, renewal notice window)
-   • Cross-document conflict detection (e.g., MSA Net 30 vs Order Form Net 60)
-   • Self-correction retry loop (max 1 retry via Gemini Pro)
-        │
-        ▼
-5. Human-in-the-Loop (HITL) Review Queue (LangGraph Interrupt)
-   Side-by-side PDF viewer with highlighted bbox evidence
-   Approve / Edit / Reject + full audit log
-        │
-        ▼
-6. Billing Config Generator
-   Structured billing schedule + Stripe/ERP-ready JSON export
+```mermaid
+flowchart TD
+    A["PDF Upload / Sample Deal (MSA, Order Form, Amendment)"] --> B["Hybrid PyMuPDF Parser (text + tables + Vision fallback)"]
+    B --> C["Gemini Extraction (Flash / Pro fallback chain)"]
+    C --> D["Deterministic Quote-to-BBox Matcher (search_for)"]
+    D --> E["Pure-Python Validator & Conflict Engine (MSA < Order Form < Amendment)"]
+    E -->|"Math / Date error (max 1 retry)"| C
+    E --> F["LangGraph HITL Interrupt (Side-by-Side PDF Review UI)"]
+    F -->|"Approve / Edit / Reject"| G["Audit Log + Billing Schedule CSV + Stripe JSON"]
 ```
 
 ---

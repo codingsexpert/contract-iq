@@ -18,10 +18,10 @@ class Settings(BaseSettings):
     app_env: str = "development"
     allowed_origins: str = "http://localhost:3000"
 
-    # Gemini API (used in Phase 2)
+    # Gemini API
     gemini_api_key: str = ""
-    gemini_model_flash: str = "gemini-2.5-flash"
-    gemini_model_pro: str = "gemini-2.5-pro"
+    gemini_model_flash: str = "gemini-3-flash-preview"
+    gemini_model_pro: str = "gemini-3.1-pro-preview"
 
     # Supabase (used in Phase 3)
     supabase_url: str = ""

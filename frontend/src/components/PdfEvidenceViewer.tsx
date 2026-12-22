@@ -54,12 +54,15 @@ export function PdfEvidenceViewer({
     highlight.page_number === activePage &&
     highlight.bbox_norm !== null;
 
-  const pageImageUrl =
-    isSampleDeal && activeFilename
+  const pageImageUrl = activeFilename
+    ? isSampleDeal
       ? `${apiUrl}/api/v1/samples/${encodeURIComponent(dealId)}/page/${encodeURIComponent(
           activeFilename
         )}/${activePage}`
-      : null;
+      : `${apiUrl}/api/v1/deals/${encodeURIComponent(dealId)}/page/${encodeURIComponent(
+          activeFilename
+        )}/${activePage}`
+    : null;
 
   useEffect(() => {
     setImgLoaded(false);

@@ -243,6 +243,7 @@ class GeminiContractExtractor:
         response = None
         model_name = primary_model
         last_exc: Optional[Exception] = None
+        t_start = time.perf_counter()
         for candidate in candidate_models:
             try:
                 response = client.models.generate_content(
@@ -280,6 +281,11 @@ class GeminiContractExtractor:
         if response is None:
             raise RuntimeError(f"All Gemini models failed for {parsed_doc.filename}: {last_exc}")
 
+        latency_ms = round((time.perf_counter() - t_start) * 1000, 1)
+        usage_meta = getattr(response, "usage_metadata", None)
+        input_tokens = getattr(usage_meta, "prompt_token_count", None) if usage_meta else None
+        output_tokens = getattr(usage_meta, "candidates_token_count", None) if usage_meta else None
+
         raw_json = response.text or "{}"
         parsed = _RawContractExtraction.model_validate(json.loads(raw_json))
 
@@ -297,6 +303,9 @@ class GeminiContractExtractor:
                             "retry": bool(validation_feedback),
                             "doc_type": parsed.doc_type.value,
                             "line_items": len(parsed.line_items),
+                            "latency_ms": latency_ms,
+                            "input_tokens": input_tokens,
+                            "output_tokens": output_tokens,
                         },
                     )
                 self._langfuse.flush()

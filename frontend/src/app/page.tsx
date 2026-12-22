@@ -304,7 +304,7 @@ export default function ContractIQDashboard() {
         <section className="h-[calc(100vh-175px)] min-h-[520px] lg:col-span-6">
           <PdfEvidenceViewer
             apiUrl={API_URL}
-            dealId={deal?.deal_id ?? ""}
+            dealId={isSampleDeal ? (deal?.deal_id ?? "") : (deal?.thread_id ?? "")}
             isSampleDeal={isSampleDeal}
             documents={deal?.documents ?? []}
             activeFilename={activeDoc}
