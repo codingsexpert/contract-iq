@@ -5,13 +5,15 @@ from __future__ import annotations
 import uuid
 from typing import Any, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from app.config import get_settings
 from app.db.repository import persist_audit_log, persist_billing_config
 from app.graph.workflow import build_contract_workflow
+from app.guardrails import enforce_rate_limit, validate_pdf_upload
 from app.parser.pdf_parser import render_page_to_png_bytes
 from app.schemas.validation import DealAnalysisResponse
 
@@ -30,10 +32,14 @@ class ApprovalRequest(BaseModel):
 
 @router.post("/analyze", response_model=DealAnalysisResponse)
 async def analyze_deal(
+    request: Request,
     deal_id: str = Form(default=""),
     files: list[UploadFile] = File(...),
 ) -> DealAnalysisResponse:
     """Upload one or more contract PDFs, run extraction + validation, pause at HITL."""
+    settings = get_settings()
+    enforce_rate_limit(request, "analyze", max_requests=settings.analyze_rate_limit_per_min)
+
     if not files:
         raise HTTPException(status_code=400, detail="Upload at least one PDF file.")
 
@@ -41,11 +47,8 @@ async def analyze_deal(
     cache_entry: dict[str, bytes] = {}
     for upload in files:
         filename = upload.filename or "contract.pdf"
-        if not filename.lower().endswith(".pdf"):
-            raise HTTPException(status_code=400, detail=f"Only PDF files are supported: {filename}")
         data = await upload.read()
-        if not data:
-            raise HTTPException(status_code=400, detail=f"Empty PDF uploaded: {filename}")
+        validate_pdf_upload(data, filename, max_mb=settings.max_pdf_size_mb)
         raw_files.append((filename, data))
         cache_entry[filename] = data
 

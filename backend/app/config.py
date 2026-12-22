@@ -34,9 +34,13 @@ class Settings(BaseSettings):
     langfuse_secret_key: str = ""
     langfuse_base_url: str = "https://us.cloud.langfuse.com"
 
-    # Parser routing thresholds
+    # Parser routing & guardrail thresholds
     min_chars_before_vision_fallback: int = 50
     max_empty_table_cell_ratio: float = 0.60
+    max_pdf_size_mb: int = 10
+    max_pdf_pages: int = 50
+    analyze_rate_limit_per_min: int = 10
+    parse_rate_limit_per_min: int = 30
 
     @property
     def cors_origins(self) -> list[str]:
