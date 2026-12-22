@@ -13,12 +13,15 @@ Run from repo root:
 
 from __future__ import annotations
 
+import argparse
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any
 
 from app.graph.workflow import build_contract_workflow
+from app.rag.chat import answer_contract_question
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SAMPLE_DIR = REPO_ROOT / "sample_contracts"
@@ -156,5 +159,36 @@ def run_benchmark() -> dict[str, Any]:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Run ContractIQ evaluation benchmark.")
+    parser.add_argument("--with-judge", action="store_true", help="Run LLM-as-a-Judge quality rubric on RAG QA.")
+    parser.add_argument("--regression-gate", action="store_true", help="Fail non-zero if accuracy regresses vs baseline.")
+    parser.add_argument("--max-drop", type=float, default=0.03, help="Allowed metric drop before failing gate.")
+    args = parser.parse_args()
+
+    from evals.llm_judge import check_regression_gate, evaluate_with_judge
+
     report = run_benchmark()
-    print(json.dumps(report, indent=2))
+
+    if args.with_judge:
+        rag_resp = answer_contract_question(
+            "Compare payment terms and auto-renewal notice windows for Acme and Globex.",
+            top_k=5,
+        )
+        ctx = "\n\n".join(
+            f"[{h.citation_index}] {h.chunk.content}" for h in rag_resp.citations
+        )
+        judge = evaluate_with_judge(
+            task=rag_resp.question,
+            source_context=ctx,
+            candidate_output=rag_resp.answer,
+        )
+        report["llm_judge"] = judge.model_dump()
+
+    if args.regression_gate:
+        passed, regressions = check_regression_gate(report, max_drop=args.max_drop)
+        report["regression_gate"] = {"passed": passed, "regressions": regressions}
+        print(json.dumps(report, indent=2))
+        if not passed:
+            sys.exit(1)
+    else:
+        print(json.dumps(report, indent=2))
