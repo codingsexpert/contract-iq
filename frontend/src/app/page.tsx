@@ -296,8 +296,12 @@ export default function Page() {
     if (!deal) return [];
     const base: Record<string, unknown> = { ...deal.validation.resolved_terms };
     uiConflicts.forEach((c) => {
-      const opt = c.options.find((o) => o.id === choices[c.id]) ?? c.options[1];
-      base[c.fieldName] = opt.rawValue;
+      if (choices[c.id] === "custom" && (overrides[c.fieldName] ?? "").trim()) {
+        base[c.fieldName] = overrides[c.fieldName].trim();
+      } else {
+        const opt = c.options.find((o) => o.id === choices[c.id]) ?? c.options[1];
+        base[c.fieldName] = opt.rawValue;
+      }
     });
     Object.entries(overrides).forEach(([k, v]) => {
       if (v.trim() !== "") base[k] = v.trim();
@@ -374,8 +378,10 @@ export default function Page() {
 
     const payloadOverrides: Record<string, unknown> = {};
     uiConflicts.forEach((c) => {
-      const opt = c.options.find((o) => o.id === choices[c.id]) ?? c.options[1];
-      payloadOverrides[c.fieldName] = opt.rawValue;
+      if (choices[c.id] !== "custom") {
+        const opt = c.options.find((o) => o.id === choices[c.id]) ?? c.options[1];
+        payloadOverrides[c.fieldName] = opt.rawValue;
+      }
     });
     Object.entries(overrides).forEach(([k, raw]) => {
       if (raw.trim() === "") return;
@@ -579,14 +585,25 @@ export default function Page() {
                             key={conflict.id}
                             conflict={conflict}
                             choice={choices[conflict.id] ?? "high"}
+                            customValue={overrides[conflict.fieldName]}
                             resolved={Boolean(resolved[conflict.id])}
                             active={selectedConflictId === conflict.id}
                             onSelect={() => jumpToConflict(conflict.id)}
-                            onChoice={(optionId) =>
-                              setChoices((prev) => ({ ...prev, [conflict.id]: optionId }))
-                            }
+                            onChoice={(optionId) => {
+                              setChoices((prev) => ({ ...prev, [conflict.id]: optionId }));
+                              setOverrides((prev) => {
+                                const next = { ...prev };
+                                delete next[conflict.fieldName];
+                                return next;
+                              });
+                            }}
                             onAcceptSuggestion={() => {
                               setChoices((prev) => ({ ...prev, [conflict.id]: "high" }));
+                              setOverrides((prev) => {
+                                const next = { ...prev };
+                                delete next[conflict.fieldName];
+                                return next;
+                              });
                               setResolved((prev) => ({ ...prev, [conflict.id]: true }));
                               setAuditLogs((prev) => [
                                 {
@@ -620,6 +637,25 @@ export default function Page() {
                                 },
                                 ...prev,
                               ]);
+                            }}
+                            onSaveCustom={(customVal) => {
+                              setChoices((prev) => ({ ...prev, [conflict.id]: "custom" }));
+                              setOverrides((prev) => ({ ...prev, [conflict.fieldName]: customVal }));
+                              setResolved((prev) => ({ ...prev, [conflict.id]: true }));
+                              setAuditLogs((prev) => [
+                                {
+                                  deal_id: deal.deal_id,
+                                  action: "EDIT",
+                                  actor: email.trim() || "finance-reviewer",
+                                  field_name: conflict.fieldName,
+                                  old_value: conflict.options[1].value,
+                                  new_value: customVal,
+                                  note: "Manual override entered during conflict review.",
+                                  created_at: new Date().toISOString(),
+                                },
+                                ...prev,
+                              ]);
+                              notify(`Saved custom value for ${conflict.title}.`);
                             }}
                             onReopen={() =>
                               setResolved((prev) => ({ ...prev, [conflict.id]: false }))

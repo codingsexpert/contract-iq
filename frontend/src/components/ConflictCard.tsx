@@ -1,4 +1,7 @@
-import { AlertIcon, CheckIcon } from "./icons";
+"use client";
+
+import { useState } from "react";
+import { AlertIcon, CheckIcon, PencilIcon } from "./icons";
 
 export interface UiConflictOption {
   id: string;
@@ -20,19 +23,24 @@ export interface UiConflict {
 interface Props {
   conflict: UiConflict;
   choice: string;
+  customValue?: string;
   resolved: boolean;
   active: boolean;
   onSelect: () => void;
   onChoice: (optionId: string) => void;
   onAcceptSuggestion: () => void;
   onConfirm: () => void;
+  onSaveCustom: (value: string) => void;
   onReopen: () => void;
 }
 
 export default function ConflictCard(p: Props) {
   const { conflict } = p;
+  const [showCustom, setShowCustom] = useState(false);
+  const [draft, setDraft] = useState(p.customValue ?? "");
   const chosen = conflict.options.find((o) => o.id === p.choice) || conflict.options[1];
   const isSuggestedSelected = Boolean(chosen.suggested);
+  const isCustomResolved = p.choice === "custom" && Boolean(p.customValue?.trim());
 
   if (p.resolved) {
     return (
@@ -42,9 +50,9 @@ export default function ConflictCard(p: Props) {
         </span>
         <div className="resolvedText">
           <strong>
-            {conflict.title}: {chosen.value}
+            {conflict.title}: {isCustomResolved ? p.customValue : chosen.value}
           </strong>
-          <span>{chosen.source}</span>
+          <span>{isCustomResolved ? "Manual override" : chosen.source}</span>
         </div>
         <button
           className="textBtn"
@@ -76,6 +84,7 @@ export default function ConflictCard(p: Props) {
             className={p.choice === option.id ? "optionRow selected" : "optionRow"}
             onClick={(e) => {
               e.stopPropagation();
+              setShowCustom(false);
               p.onSelect();
               p.onChoice(option.id);
             }}
@@ -93,8 +102,43 @@ export default function ConflictCard(p: Props) {
         ))}
       </div>
 
-      <div className="conflictActions">
-        {isSuggestedSelected ? (
+      {showCustom ? (
+        <div
+          className="inlineEdit"
+          style={{ margin: "12px 0 0", maxWidth: "100%" }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <input
+            autoFocus
+            value={draft}
+            placeholder={`Enter custom ${conflict.title.toLowerCase()}...`}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && draft.trim()) {
+                p.onSaveCustom(draft.trim());
+                setShowCustom(false);
+              } else if (e.key === "Escape") {
+                setShowCustom(false);
+              }
+            }}
+          />
+          <button
+            className="smallPrimaryBtn"
+            disabled={!draft.trim()}
+            onClick={() => {
+              if (!draft.trim()) return;
+              p.onSaveCustom(draft.trim());
+              setShowCustom(false);
+            }}
+          >
+            Save custom
+          </button>
+          <button className="ghostBtn small" onClick={() => setShowCustom(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <div className="conflictActions">
           <button
             className="smallPrimaryBtn"
             onClick={(e) => {
@@ -104,17 +148,7 @@ export default function ConflictCard(p: Props) {
           >
             Confirm {chosen.value}
           </button>
-        ) : (
-          <>
-            <button
-              className="smallPrimaryBtn"
-              onClick={(e) => {
-                e.stopPropagation();
-                p.onConfirm();
-              }}
-            >
-              Confirm {chosen.value}
-            </button>
+          {!isSuggestedSelected && (
             <button
               className="ghostBtn small"
               onClick={(e) => {
@@ -124,9 +158,19 @@ export default function ConflictCard(p: Props) {
             >
               Use suggested
             </button>
-          </>
-        )}
-      </div>
+          )}
+          <button
+            className="ghostBtn small"
+            onClick={(e) => {
+              e.stopPropagation();
+              setDraft(p.customValue ?? "");
+              setShowCustom(true);
+            }}
+          >
+            <PencilIcon size={13} /> Custom value
+          </button>
+        </div>
+      )}
     </div>
   );
 }
