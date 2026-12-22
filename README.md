@@ -4,6 +4,11 @@ ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **
 
 > **Core Principle:** LLMs extract unstructured commercial language; deterministic Python code validates math, dates, and cross-clause logic; humans approve before billing activation.
 
+## Live Demo
+
+- **Web App (Vercel):** https://frontend-ebon-delta-k1krk5bh1x.vercel.app
+- **API & Swagger Docs (GCP Cloud Run, scale-to-zero):** https://contractiq-api-1070451081350.us-central1.run.app/docs
+
 ---
 
 ## Architecture
@@ -66,7 +71,27 @@ PDF Upload (MSA / Order Form / Amendment)
 - [x] **Phase 1:** Backend scaffold, Pydantic schemas, hybrid `PyMuPDF` parser, synthetic eval contracts
 - [x] **Phase 2:** Deterministic validation/conflict engine & LangGraph workflow with HITL interrupts
 - [x] **Phase 3:** Next.js side-by-side PDF evidence viewer & approval workflow UI
-- [ ] **Phase 4:** Eval benchmarks, Langfuse tracing, Cloud Run + Vercel deployment
+- [x] **Phase 4:** Eval benchmarks, Langfuse tracing, Cloud Run (Buildpacks, no Docker) + Vercel deployment
+
+---
+
+## Local Quickstart
+
+```bash
+# 1. Backend API (port 8000)
+cd backend
+PYTHONPATH=. .venv/bin/uvicorn app.main:app --reload --port 8000
+
+# 2. Frontend UI (port 3000)
+cd frontend
+npm install && npm run dev
+```
+
+Run tests:
+
+```bash
+PYTHONPATH=backend backend/.venv/bin/pytest backend/tests/ -v
+```
 
 ---
 

@@ -1,0 +1,16 @@
+.git/
+.gitignore
+.venv/
+backend/.venv/
+backend/.env
+backend/.env.*
+backend/tests/
+backend/evals/
+frontend/
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+*.pyc
+.DS_Store
+README.md
+SKILL.md
