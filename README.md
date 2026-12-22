@@ -75,6 +75,27 @@ PDF Upload (MSA / Order Form / Amendment)
 
 ---
 
+## Live Evaluation Benchmarks
+
+Measured via `backend/evals/run_evals.py` across 4 synthetic B2B deals (7 PDFs) using live Gemini extraction with automatic model fallback (`gemini-3.5-flash-lite` / `gemini-3-flash-preview`), deterministic validation, and Langfuse event logging ([latest_benchmark.json](backend/evals/latest_benchmark.json)):
+
+| Metric | Score |
+| :--- | :--- |
+| **Field Exact Match** | **97.67%** |
+| **Numeric Exact Match** | **100.0%** |
+| **Cross-Doc Conflict Recall** | **100.0%** |
+| **Math Error Detection Recall** | **100.0%** |
+| **Citation Grounding Rate (bbox)** | **100.0%** |
+
+| Deal | Field Accuracy | Conflicts / Errors Caught | Retry | Latency |
+| :--- | :--- | :--- | :--- | :--- |
+| `acme_clean` | 100.0% | Clean (0) | 0 | 34.19s |
+| `globex_conflict` | 100.0% | 4 conflicts (`effective_date`, `payment_terms_days`, `renewal_notice_days`, `total_contract_value`) | 0 | 24.77s |
+| `initech_math_mismatch` | 100.0% | `line_items_sum_equals_arr` | 1 | 56.33s |
+| `soylent_usage_tiers` | 90.9% | Clean (0) | 0 | 6.64s |
+
+---
+
 ## Local Quickstart
 
 ```bash

@@ -1,0 +1,51 @@
+{
+  "deals_evaluated": 4,
+  "field_exact_match": 0.9767,
+  "numeric_exact_match": 1.0,
+  "conflict_recall": 1.0,
+  "math_error_recall": 1.0,
+  "citation_grounding_rate": 1.0,
+  "per_deal": [
+    {
+      "deal_id": "acme_clean",
+      "field_accuracy": 1.0,
+      "conflicts_detected": [],
+      "math_errors_detected": [],
+      "retry_count": 0,
+      "models_used": ["gemini-3.5-flash-lite", "gemini-3-flash-preview"],
+      "latency_s": 34.19
+    },
+    {
+      "deal_id": "globex_conflict",
+      "field_accuracy": 1.0,
+      "conflicts_detected": [
+        "effective_date",
+        "payment_terms_days",
+        "renewal_notice_days",
+        "total_contract_value"
+      ],
+      "math_errors_detected": [],
+      "retry_count": 0,
+      "models_used": ["gemini-3-flash-preview", "gemini-3.5-flash-lite"],
+      "latency_s": 24.77
+    },
+    {
+      "deal_id": "initech_math_mismatch",
+      "field_accuracy": 1.0,
+      "conflicts_detected": [],
+      "math_errors_detected": ["line_items_sum_equals_arr"],
+      "retry_count": 1,
+      "models_used": ["gemini-3.5-flash-lite", "gemini-3-flash-preview"],
+      "latency_s": 56.33
+    },
+    {
+      "deal_id": "soylent_usage_tiers",
+      "field_accuracy": 0.909,
+      "conflicts_detected": [],
+      "math_errors_detected": [],
+      "retry_count": 0,
+      "models_used": ["gemini-3.5-flash-lite"],
+      "latency_s": 6.64
+    }
+  ]
+}
