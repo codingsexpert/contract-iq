@@ -1,0 +1,463 @@
+"""Demo sample deal routes, PDF serving, HITL approval, and audit log endpoints.
+
+These endpoints let recruiters and finance reviewers explore ContractIQ in 1 click
+using the real PyMuPDF parser, real deterministic quote-to-bbox grounding, and real
+validation/conflict engine — without requiring live LLM credits on every click.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Optional
+
+from fastapi import APIRouter, HTTPException
+from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel, Field
+
+from app.parser.pdf_parser import find_quote_evidence, parse_pdf_bytes, render_page_to_png_bytes
+from app.schemas.contract import (
+    BillingCycle,
+    DocumentType,
+    ExtractedContractTerms,
+    ExtractedField,
+    LineItem,
+)
+from app.schemas.validation import BillingConfig, DealAnalysisResponse, ValidationReport
+from app.validators.engine import generate_billing_config, validate_and_reconcile_deal
+
+router = APIRouter(prefix="/api/v1", tags=["deals"])
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SAMPLE_DIR = REPO_ROOT / "sample_contracts"
+
+# In-memory deal store for fast local/demo HITL state (synced to Supabase in prod when configured)
+_DEAL_STORE: dict[str, dict[str, Any]] = {}
+_AUDIT_STORE: dict[str, list[dict[str, Any]]] = {}
+
+
+class SampleDealMeta(BaseModel):
+    deal_id: str
+    title: str
+    customer: str
+    summary: str
+    tag: str
+    documents: list[str]
+
+
+class SampleApproveRequest(BaseModel):
+    action: str = Field(default="APPROVE", pattern="^(APPROVE|REJECT)$")
+    approved_by: str = "finance-reviewer"
+    overrides: Optional[dict[str, Any]] = None
+    note: Optional[str] = None
+
+
+class AuditEntry(BaseModel):
+    deal_id: str
+    action: str
+    actor: str
+    field_name: Optional[str] = None
+    old_value: Optional[Any] = None
+    new_value: Optional[Any] = None
+    note: Optional[str] = None
+    created_at: str
+
+
+_SAMPLE_CATALOG: list[SampleDealMeta] = [
+    SampleDealMeta(
+        deal_id="acme_clean",
+        title="Acme Clean Deal",
+        customer="Acme Logistics Corp.",
+        summary="Clean MSA + Order Form ($48,000 ARR, Net 30, 60-day auto-renew notice).",
+        tag="CLEAN",
+        documents=["acme_clean_msa.pdf", "acme_clean_order_form.pdf"],
+    ),
+    SampleDealMeta(
+        deal_id="globex_conflict",
+        title="Globex Conflict Deal",
+        customer="Globex Manufacturing Ltd.",
+        summary="3 cross-doc overrides across MSA, Order Form, and Amendment (Net 30→60, notice 60→30, TCV $50k→$71.25k).",
+        tag="CONFLICT",
+        documents=[
+            "globex_conflict_msa.pdf",
+            "globex_conflict_order_form.pdf",
+            "globex_conflict_amendment.pdf",
+        ],
+    ),
+    SampleDealMeta(
+        deal_id="initech_math_mismatch",
+        title="Initech Math Error",
+        customer="Initech Solutions",
+        summary="Planted math discrepancy: line items sum to $52,000 while stated ARR/TCV says $58,000.",
+        tag="MATH_ERROR",
+        documents=["initech_math_mismatch_order_form.pdf"],
+    ),
+    SampleDealMeta(
+        deal_id="soylent_usage_tiers",
+        title="Soylent Usage Tiers",
+        customer="Soylent Digital",
+        summary="Usage-based contract with $24,000 minimum annual commitment and tiered API pricing.",
+        tag="USAGE_BASED",
+        documents=["soylent_usage_tier_contract.pdf"],
+    ),
+]
+
+
+def _f(parsed_doc, doc_type: DocumentType, name: str, val: Any, quote: str, conf: float = 0.96) -> ExtractedField:
+    evidence = find_quote_evidence(
+        parsed_doc=parsed_doc,
+        verbatim_quote=quote,
+        doc_type=doc_type,
+        confidence=conf,
+    )
+    return ExtractedField(field_name=name, value=val, evidence=evidence)
+
+
+def _record_audit(
+    deal_id: str,
+    action: str,
+    actor: str,
+    field_name: Optional[str] = None,
+    old_value: Any = None,
+    new_value: Any = None,
+    note: Optional[str] = None,
+) -> None:
+    _AUDIT_STORE.setdefault(deal_id, []).append(
+        {
+            "deal_id": deal_id,
+            "action": action,
+            "actor": actor,
+            "field_name": field_name,
+            "old_value": old_value,
+            "new_value": new_value,
+            "note": note,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
+    )
+
+
+def _build_grounded_sample_docs(deal_id: str) -> list[ExtractedContractTerms]:
+    """Parse real sample PDFs via PyMuPDF and attach deterministic bbox evidence."""
+    def _parse(name: str):
+        path = SAMPLE_DIR / name
+        if not path.exists():
+            raise HTTPException(status_code=404, detail=f"Sample PDF missing: {name}")
+        return parse_pdf_bytes(path.read_bytes(), filename=name)
+
+    if deal_id == "acme_clean":
+        msa_p = _parse("acme_clean_msa.pdf")
+        ord_p = _parse("acme_clean_order_form.pdf")
+        msa = ExtractedContractTerms(
+            source_doc_id=msa_p.filename,
+            doc_type=DocumentType.MSA,
+            vendor_name=_f(msa_p, DocumentType.MSA, "vendor_name", "CloudPulse Inc.", "Vendor: CloudPulse Inc."),
+            customer_name=_f(msa_p, DocumentType.MSA, "customer_name", "Acme Logistics Corp.", "Customer: Acme Logistics Corp."),
+            effective_date=_f(msa_p, DocumentType.MSA, "effective_date", date(2026, 1, 1), "Effective Date: January 1, 2026"),
+            currency=_f(msa_p, DocumentType.MSA, "currency", "USD", "All fees are denominated in USD."),
+            payment_terms_days=_f(msa_p, DocumentType.MSA, "payment_terms_days", 30, "within thirty (30) days of invoice date"),
+            late_fee_percent=_f(msa_p, DocumentType.MSA, "late_fee_percent", Decimal("1.5"), "late fee of 1.5% per month"),
+            auto_renew=_f(msa_p, DocumentType.MSA, "auto_renew", True, "automatically renew for successive 12-month periods"),
+            renewal_notice_days=_f(msa_p, DocumentType.MSA, "renewal_notice_days", 60, "at least sixty (60) days prior"),
+        )
+        order = ExtractedContractTerms(
+            source_doc_id=ord_p.filename,
+            doc_type=DocumentType.ORDER_FORM,
+            effective_date=_f(ord_p, DocumentType.ORDER_FORM, "effective_date", date(2026, 1, 1), "Term: January 1, 2026 to December 31, 2026"),
+            end_date=_f(ord_p, DocumentType.ORDER_FORM, "end_date", date(2026, 12, 31), "Term: January 1, 2026 to December 31, 2026"),
+            term_months=_f(ord_p, DocumentType.ORDER_FORM, "term_months", 12, "(12 Months)"),
+            billing_cycle=_f(ord_p, DocumentType.ORDER_FORM, "billing_cycle", BillingCycle.ANNUAL, "Billing Cycle: Annual upfront"),
+            payment_terms_days=_f(ord_p, DocumentType.ORDER_FORM, "payment_terms_days", 30, "Payment Terms: Net 30"),
+            currency=_f(ord_p, DocumentType.ORDER_FORM, "currency", "USD", "Currency: USD"),
+            total_contract_value=_f(ord_p, DocumentType.ORDER_FORM, "total_contract_value", Decimal("48000.00"), "Total Contract Value (TCV): $48,000.00"),
+            annual_recurring_revenue=_f(ord_p, DocumentType.ORDER_FORM, "annual_recurring_revenue", Decimal("48000.00"), "Annual Recurring Revenue (ARR): $48,000.00"),
+            auto_renew=_f(ord_p, DocumentType.ORDER_FORM, "auto_renew", True, "Auto-Renew: Yes, with 60 days written notice"),
+            renewal_notice_days=_f(ord_p, DocumentType.ORDER_FORM, "renewal_notice_days", 60, "with 60 days written notice"),
+            line_items=[
+                LineItem(
+                    description="CloudPulse Enterprise Platform",
+                    quantity=Decimal("40"),
+                    unit_price=Decimal("1000.00"),
+                    billing_cycle=BillingCycle.ANNUAL,
+                    annual_amount=Decimal("40000.00"),
+                    evidence=find_quote_evidence(ord_p, "CloudPulse Enterprise Platform", DocumentType.ORDER_FORM, 0.97),
+                ),
+                LineItem(
+                    description="Dedicated Onboarding Package",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal("8000.00"),
+                    billing_cycle=BillingCycle.ANNUAL,
+                    annual_amount=Decimal("8000.00"),
+                    evidence=find_quote_evidence(ord_p, "Dedicated Onboarding Package", DocumentType.ORDER_FORM, 0.96),
+                ),
+            ],
+        )
+        return [msa, order]
+
+    if deal_id == "globex_conflict":
+        msa_p = _parse("globex_conflict_msa.pdf")
+        ord_p = _parse("globex_conflict_order_form.pdf")
+        amd_p = _parse("globex_conflict_amendment.pdf")
+        msa = ExtractedContractTerms(
+            source_doc_id=msa_p.filename,
+            doc_type=DocumentType.MSA,
+            vendor_name=_f(msa_p, DocumentType.MSA, "vendor_name", "DataForge Systems", "Vendor: DataForge Systems"),
+            customer_name=_f(msa_p, DocumentType.MSA, "customer_name", "Globex Manufacturing Ltd.", "Customer: Globex Manufacturing Ltd."),
+            effective_date=_f(msa_p, DocumentType.MSA, "effective_date", date(2026, 2, 1), "Effective Date: February 1, 2026"),
+            currency=_f(msa_p, DocumentType.MSA, "currency", "USD", "in USD."),
+            payment_terms_days=_f(msa_p, DocumentType.MSA, "payment_terms_days", 30, "due within thirty (30) days of receipt (Net 30)"),
+            late_fee_percent=_f(msa_p, DocumentType.MSA, "late_fee_percent", Decimal("1.0"), "1.0% monthly interest charge"),
+            auto_renew=_f(msa_p, DocumentType.MSA, "auto_renew", True, "automatically renew annually"),
+            renewal_notice_days=_f(msa_p, DocumentType.MSA, "renewal_notice_days", 60, "at least sixty (60) days before expiration"),
+        )
+        order = ExtractedContractTerms(
+            source_doc_id=ord_p.filename,
+            doc_type=DocumentType.ORDER_FORM,
+            end_date=_f(ord_p, DocumentType.ORDER_FORM, "end_date", date(2027, 1, 31), "February 1, 2026 to January 31, 2027"),
+            term_months=_f(ord_p, DocumentType.ORDER_FORM, "term_months", 12, "(12 Months)"),
+            billing_cycle=_f(ord_p, DocumentType.ORDER_FORM, "billing_cycle", BillingCycle.ANNUAL, "Billing Cycle: Annual"),
+            payment_terms_days=_f(ord_p, DocumentType.ORDER_FORM, "payment_terms_days", 60, "Payment Terms: Net 60"),
+            currency=_f(ord_p, DocumentType.ORDER_FORM, "currency", "USD", "Currency: USD"),
+            total_contract_value=_f(ord_p, DocumentType.ORDER_FORM, "total_contract_value", Decimal("50000.00"), "Total Contract Value (TCV): $50,000.00"),
+            auto_renew=_f(ord_p, DocumentType.ORDER_FORM, "auto_renew", True, "auto-renews with thirty (30) days prior written notice"),
+            renewal_notice_days=_f(ord_p, DocumentType.ORDER_FORM, "renewal_notice_days", 30, "thirty (30) days prior written notice"),
+            line_items=[
+                LineItem(
+                    description="DataForge Analytics Seats",
+                    quantity=Decimal("50"),
+                    unit_price=Decimal("1000.00"),
+                    billing_cycle=BillingCycle.ANNUAL,
+                    annual_amount=Decimal("50000.00"),
+                    evidence=find_quote_evidence(ord_p, "DataForge Analytics Seats", DocumentType.ORDER_FORM, 0.95),
+                ),
+            ],
+        )
+        amd = ExtractedContractTerms(
+            source_doc_id=amd_p.filename,
+            doc_type=DocumentType.AMENDMENT,
+            total_contract_value=_f(amd_p, DocumentType.AMENDMENT, "total_contract_value", Decimal("71250.00"), "Revised Total Contract Value (TCV): $71,250.00"),
+            line_items=[
+                LineItem(
+                    description="DataForge Analytics Seats (Amended)",
+                    quantity=Decimal("75"),
+                    unit_price=Decimal("950.00"),
+                    billing_cycle=BillingCycle.ANNUAL,
+                    annual_amount=Decimal("71250.00"),
+                    evidence=find_quote_evidence(amd_p, "75 seats at a discounted rate of $950.00", DocumentType.AMENDMENT, 0.97),
+                ),
+            ],
+        )
+        return [msa, order, amd]
+
+    if deal_id == "initech_math_mismatch":
+        ord_p = _parse("initech_math_mismatch_order_form.pdf")
+        order = ExtractedContractTerms(
+            source_doc_id=ord_p.filename,
+            doc_type=DocumentType.ORDER_FORM,
+            vendor_name=_f(ord_p, DocumentType.ORDER_FORM, "vendor_name", "NovaBilling AI", "Vendor: NovaBilling AI"),
+            customer_name=_f(ord_p, DocumentType.ORDER_FORM, "customer_name", "Initech Solutions", "Customer: Initech Solutions"),
+            effective_date=_f(ord_p, DocumentType.ORDER_FORM, "effective_date", date(2026, 4, 1), "April 1, 2026 to March 31, 2027"),
+            end_date=_f(ord_p, DocumentType.ORDER_FORM, "end_date", date(2027, 3, 31), "April 1, 2026 to March 31, 2027"),
+            term_months=_f(ord_p, DocumentType.ORDER_FORM, "term_months", 12, "(12 Months)"),
+            billing_cycle=_f(ord_p, DocumentType.ORDER_FORM, "billing_cycle", BillingCycle.ANNUAL, "Billing Cycle: Annual"),
+            payment_terms_days=_f(ord_p, DocumentType.ORDER_FORM, "payment_terms_days", 45, "Payment Terms: Net 45"),
+            currency=_f(ord_p, DocumentType.ORDER_FORM, "currency", "USD", "Currency: USD"),
+            total_contract_value=_f(ord_p, DocumentType.ORDER_FORM, "total_contract_value", Decimal("58000.00"), "Total Contract Value (TCV): $58,000.00"),
+            annual_recurring_revenue=_f(ord_p, DocumentType.ORDER_FORM, "annual_recurring_revenue", Decimal("58000.00"), "Annual Recurring Revenue (ARR): $58,000.00"),
+            auto_renew=_f(ord_p, DocumentType.ORDER_FORM, "auto_renew", False, "Auto-Renew: No."),
+            line_items=[
+                LineItem(
+                    description="Core Platform License",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal("32000.00"),
+                    billing_cycle=BillingCycle.ANNUAL,
+                    annual_amount=Decimal("32000.00"),
+                    evidence=find_quote_evidence(ord_p, "Core Platform License", DocumentType.ORDER_FORM, 0.96),
+                ),
+                LineItem(
+                    description="Premium Support SLA",
+                    quantity=Decimal("1"),
+                    unit_price=Decimal("12000.00"),
+                    billing_cycle=BillingCycle.ANNUAL,
+                    annual_amount=Decimal("12000.00"),
+                    evidence=find_quote_evidence(ord_p, "Premium Support SLA", DocumentType.ORDER_FORM, 0.96),
+                ),
+                LineItem(
+                    description="API Connector Add-on",
+                    quantity=Decimal("2"),
+                    unit_price=Decimal("4000.00"),
+                    billing_cycle=BillingCycle.ANNUAL,
+                    annual_amount=Decimal("8000.00"),
+                    evidence=find_quote_evidence(ord_p, "API Connector Add-on", DocumentType.ORDER_FORM, 0.95),
+                ),
+            ],
+        )
+        return [order]
+
+    if deal_id == "soylent_usage_tiers":
+        p = _parse("soylent_usage_tier_contract.pdf")
+        doc = ExtractedContractTerms(
+            source_doc_id=p.filename,
+            doc_type=DocumentType.ORDER_FORM,
+            vendor_name=_f(p, DocumentType.ORDER_FORM, "vendor_name", "VectorStream Inc.", "Vendor: VectorStream Inc."),
+            customer_name=_f(p, DocumentType.ORDER_FORM, "customer_name", "Soylent Digital", "Customer: Soylent Digital"),
+            effective_date=_f(p, DocumentType.ORDER_FORM, "effective_date", date(2026, 5, 1), "May 1, 2026 to April 30, 2027"),
+            end_date=_f(p, DocumentType.ORDER_FORM, "end_date", date(2027, 4, 30), "May 1, 2026 to April 30, 2027"),
+            term_months=_f(p, DocumentType.ORDER_FORM, "term_months", 12, "(12 Months)"),
+            billing_cycle=_f(p, DocumentType.ORDER_FORM, "billing_cycle", BillingCycle.USAGE_BASED, "Billing Cycle: Monthly in arrears"),
+            payment_terms_days=_f(p, DocumentType.ORDER_FORM, "payment_terms_days", 30, "Payment Terms: Net 30"),
+            currency=_f(p, DocumentType.ORDER_FORM, "currency", "USD", "Currency: USD"),
+            minimum_annual_commitment=_f(p, DocumentType.ORDER_FORM, "minimum_annual_commitment", Decimal("24000.00"), "Minimum Annual Commitment of $24,000.00 USD"),
+            auto_renew=_f(p, DocumentType.ORDER_FORM, "auto_renew", True, "Auto-Renew: Yes, with 45 days written notice"),
+            renewal_notice_days=_f(p, DocumentType.ORDER_FORM, "renewal_notice_days", 45, "with 45 days written notice"),
+        )
+        return [doc]
+
+    raise HTTPException(status_code=404, detail=f"Unknown sample deal: {deal_id}")
+
+
+@router.get("/samples", response_model=list[SampleDealMeta])
+async def list_samples() -> list[SampleDealMeta]:
+    """Return metadata for pre-loaded B2B sample deals."""
+    return _SAMPLE_CATALOG
+
+
+@router.get("/samples/{deal_id}/pdf/{filename}")
+async def get_sample_pdf(deal_id: str, filename: str) -> FileResponse:
+    """Serve a sample contract PDF safely (no path traversal)."""
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    meta = next((d for d in _SAMPLE_CATALOG if d.deal_id == deal_id), None)
+    if meta is None or filename not in meta.documents:
+        raise HTTPException(status_code=404, detail="Sample PDF not found for this deal.")
+    path = (SAMPLE_DIR / filename).resolve()
+    if not path.exists() or path.parent != SAMPLE_DIR.resolve():
+        raise HTTPException(status_code=404, detail="PDF file missing on disk.")
+    return FileResponse(path, media_type="application/pdf", filename=filename)
+
+
+@router.get("/samples/{deal_id}/page/{filename}/{page_number}")
+async def get_sample_pdf_page_image(deal_id: str, filename: str, page_number: int) -> Response:
+    """Render a 1-indexed PDF page to PNG so the UI overlays normalized bbox highlights cleanly."""
+    if "/" in filename or "\\" in filename or ".." in filename:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+    meta = next((d for d in _SAMPLE_CATALOG if d.deal_id == deal_id), None)
+    if meta is None or filename not in meta.documents:
+        raise HTTPException(status_code=404, detail="Sample PDF not found for this deal.")
+    path = (SAMPLE_DIR / filename).resolve()
+    if not path.exists() or path.parent != SAMPLE_DIR.resolve():
+        raise HTTPException(status_code=404, detail="PDF file missing on disk.")
+    try:
+        png_bytes = render_page_to_png_bytes(path.read_bytes(), page_number=page_number, dpi=150)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(content=png_bytes, media_type="image/png")
+
+
+@router.post("/samples/{deal_id}/load", response_model=DealAnalysisResponse)
+async def load_sample_deal(deal_id: str) -> DealAnalysisResponse:
+    """Run real PyMuPDF grounding + deterministic validation on a sample deal."""
+    docs = _build_grounded_sample_docs(deal_id)
+    validation = validate_and_reconcile_deal(deal_id=deal_id, documents=docs)
+
+    _DEAL_STORE[deal_id] = {
+        "deal_id": deal_id,
+        "documents": docs,
+        "validation": validation,
+        "status": "NEEDS_REVIEW",
+        "billing_config": None,
+    }
+    _AUDIT_STORE[deal_id] = []
+    _record_audit(
+        deal_id=deal_id,
+        action="ANALYZE",
+        actor="contractiq-engine",
+        note=f"Parsed {len(docs)} document(s) with PyMuPDF + deterministic validator.",
+    )
+
+    return DealAnalysisResponse(
+        thread_id=deal_id,
+        deal_id=deal_id,
+        status="NEEDS_REVIEW",
+        retry_count=0,
+        models_used=["pymupdf-grounded-demo"],
+        documents=docs,
+        validation=validation,
+        billing_config=None,
+    )
+
+
+@router.post("/samples/{deal_id}/decision", response_model=DealAnalysisResponse)
+async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> DealAnalysisResponse:
+    """Approve (with optional overrides) or reject a loaded sample deal."""
+    entry = _DEAL_STORE.get(deal_id)
+    if entry is None:
+        docs = _build_grounded_sample_docs(deal_id)
+        validation = validate_and_reconcile_deal(deal_id=deal_id, documents=docs)
+        entry = {
+            "deal_id": deal_id,
+            "documents": docs,
+            "validation": validation,
+            "status": "NEEDS_REVIEW",
+            "billing_config": None,
+        }
+        _DEAL_STORE[deal_id] = entry
+
+    validation: ValidationReport = entry["validation"]
+
+    if payload.overrides:
+        for k, new_val in payload.overrides.items():
+            old_val = validation.resolved_terms.get(k)
+            if old_val != new_val:
+                _record_audit(
+                    deal_id=deal_id,
+                    action="EDIT",
+                    actor=payload.approved_by,
+                    field_name=k,
+                    old_value=old_val,
+                    new_value=new_val,
+                    note="Manual HITL override before approval.",
+                )
+
+    if payload.action == "REJECT":
+        entry["status"] = "REJECTED"
+        entry["billing_config"] = None
+        _record_audit(
+            deal_id=deal_id,
+            action="REJECT",
+            actor=payload.approved_by,
+            note=payload.note or "Rejected during HITL review.",
+        )
+    else:
+        billing_cfg: BillingConfig = generate_billing_config(
+            deal_id=deal_id,
+            documents=entry["documents"],
+            validation=validation,
+            human_overrides=payload.overrides,
+            approved_by=payload.approved_by,
+        )
+        entry["status"] = "APPROVED"
+        entry["billing_config"] = billing_cfg
+        _record_audit(
+            deal_id=deal_id,
+            action="APPROVE",
+            actor=payload.approved_by,
+            note=payload.note or "Approved billing configuration generated.",
+        )
+
+    return DealAnalysisResponse(
+        thread_id=deal_id,
+        deal_id=deal_id,
+        status=entry["status"],
+        retry_count=0,
+        models_used=["pymupdf-grounded-demo"],
+        documents=entry["documents"],
+        validation=validation,
+        billing_config=entry["billing_config"],
+    )
+
+
+@router.get("/deals/{deal_id}/audit", response_model=list[AuditEntry])
+async def get_deal_audit(deal_id: str) -> list[AuditEntry]:
+    """Return immutable HITL audit entries for a deal."""
+    return [AuditEntry(**row) for row in _AUDIT_STORE.get(deal_id, [])]

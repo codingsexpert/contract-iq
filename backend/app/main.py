@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.analyze import router as analyze_router
+from app.api.deals import router as deals_router
 from app.api.parse import router as parse_router
 from app.config import get_settings
 
@@ -11,7 +12,7 @@ settings = get_settings()
 
 app = FastAPI(
     title=f"{settings.app_name} API",
-    version="0.2.0",
+    version="0.3.0",
     description="AI-Powered Contract-to-Billing Intelligence Platform",
 )
 
@@ -25,6 +26,7 @@ app.add_middleware(
 
 app.include_router(parse_router)
 app.include_router(analyze_router)
+app.include_router(deals_router)
 
 
 @app.get("/health", tags=["system"])
@@ -33,5 +35,5 @@ async def health_check() -> dict[str, str]:
         "status": "ok",
         "service": settings.app_name,
         "env": settings.app_env,
-        "version": "0.2.0",
+        "version": "0.3.0",
     }

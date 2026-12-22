@@ -65,7 +65,7 @@ PDF Upload (MSA / Order Form / Amendment)
 - [x] GitHub repository & GCP setup
 - [x] **Phase 1:** Backend scaffold, Pydantic schemas, hybrid `PyMuPDF` parser, synthetic eval contracts
 - [x] **Phase 2:** Deterministic validation/conflict engine & LangGraph workflow with HITL interrupts
-- [ ] **Phase 3:** Next.js side-by-side PDF evidence viewer & approval workflow UI
+- [x] **Phase 3:** Next.js side-by-side PDF evidence viewer & approval workflow UI
 - [ ] **Phase 4:** Eval benchmarks, Langfuse tracing, Cloud Run + Vercel deployment
 
 ---
