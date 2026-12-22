@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
+from app.ai.feedback import get_feedback_store
 from app.db.repository import persist_audit_log_async, persist_billing_config_async
 from app.parser.pdf_parser import find_quote_evidence, parse_pdf_bytes, render_page_to_png_bytes
 from app.schemas.contract import (
@@ -477,6 +478,7 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
 
     previous_terms = {**validation.resolved_terms, **(last_overrides or {})}
     if payload.overrides:
+        fb_store = get_feedback_store()
         for k, new_val in payload.overrides.items():
             old_val = previous_terms.get(k)
             if old_val != new_val:
@@ -488,6 +490,26 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
                     old_value=old_val,
                     new_value=new_val,
                     note="Manual HITL override before approval.",
+                )
+                doc_type = DocumentType.UNKNOWN
+                quote_snippet = None
+                model_conf = None
+                for d in reversed(entry["documents"]):
+                    fld = getattr(d, k, None)
+                    if fld is not None and fld.value is not None:
+                        doc_type = d.doc_type
+                        quote_snippet = fld.evidence.verbatim_quote if fld.evidence else None
+                        model_conf = fld.evidence.confidence if fld.evidence else None
+                        break
+                fb_store.record_override(
+                    deal_id=deal_id,
+                    field_name=k,
+                    model_value=old_val,
+                    corrected_value=new_val,
+                    doc_type=doc_type,
+                    quote_snippet=quote_snippet,
+                    model_confidence=model_conf,
+                    actor=payload.approved_by,
                 )
 
     if payload.action == "REJECT":

@@ -20,6 +20,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
+from app.ai.feedback import get_feedback_store
 from app.config import get_settings
 from app.guardrails import detect_prompt_injection
 from app.parser.pdf_parser import find_quote_evidence, render_page_to_png_bytes
@@ -245,6 +246,7 @@ class GeminiContractExtractor:
 
         prompt = (
             _EXTRACTION_PROMPT
+            + get_feedback_store().get_few_shot_block(limit=4)
             + "\n\n<untrusted_contract_document>\n"
             + doc_context
             + "\n</untrusted_contract_document>"

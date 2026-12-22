@@ -3,6 +3,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.ai import router as ai_router
 from app.api.analyze import router as analyze_router
 from app.api.deals import router as deals_router
 from app.api.parse import router as parse_router
@@ -29,6 +30,7 @@ app.include_router(parse_router)
 app.include_router(analyze_router)
 app.include_router(deals_router)
 app.include_router(rag_router)
+app.include_router(ai_router)
 
 
 @app.get("/health", tags=["system"])

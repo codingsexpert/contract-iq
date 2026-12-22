@@ -14,6 +14,7 @@ from fastapi.responses import Response
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
+from app.ai.feedback import get_feedback_store
 from app.config import get_settings
 from app.db.repository import persist_audit_log_async, persist_billing_config_async
 from app.graph.workflow import build_contract_workflow
@@ -175,6 +176,19 @@ async def approve_deal(thread_id: str, payload: ApprovalRequest) -> DealAnalysis
 
     status = result.get("status", "APPROVED")
     billing_cfg = result.get("billing_config")
+    if new_overrides:
+        fb_store = get_feedback_store()
+        resolved_before = result["validation"].resolved_terms
+        for k, new_val in new_overrides.items():
+            old_val = resolved_before.get(k)
+            if old_val != new_val:
+                fb_store.record_override(
+                    deal_id=result["deal_id"],
+                    field_name=k,
+                    model_value=old_val,
+                    corrected_value=new_val,
+                    actor=payload.approved_by,
+                )
     persist_audit_log_async(
         deal_id=result["deal_id"],
         action=payload.action,
