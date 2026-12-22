@@ -48,7 +48,8 @@ export function PdfEvidenceViewer({
   const totalPages = Math.max(1, activeDocObj?.page_count ?? 1);
 
   const showHighlight =
-    highlight &&
+    Boolean(activeDocObj) &&
+    highlight !== null &&
     highlight.source_doc_id === activeFilename &&
     highlight.page_number === activePage &&
     highlight.bbox_norm !== null;
@@ -109,7 +110,6 @@ export function PdfEvidenceViewer({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {/* Zoom */}
           <div className="hidden items-center gap-0.5 rounded-md border border-slate-200 bg-white p-0.5 sm:flex">
             <button
               onClick={() => stepZoom(-1)}
@@ -120,7 +120,7 @@ export function PdfEvidenceViewer({
             >
               <Minus className="h-3 w-3" />
             </button>
-            <span className="w-10 text-center font-mono text-[10px] text-slate-600">{zoom}%</span>
+            <span className="w-10 text-center text-[10px] font-medium text-slate-600">{zoom}%</span>
             <button
               onClick={() => stepZoom(1)}
               disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
@@ -142,7 +142,6 @@ export function PdfEvidenceViewer({
             )}
           </div>
 
-          {/* Pagination */}
           <div className="flex items-center gap-1">
             <button
               onClick={() => onSelectPage(Math.max(1, activePage - 1))}
@@ -153,7 +152,7 @@ export function PdfEvidenceViewer({
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="px-1.5 font-mono text-xs text-slate-600">
+            <span className="px-1.5 text-xs font-medium text-slate-600">
               {activePage} / {totalPages}
             </span>
             <button
@@ -169,12 +168,15 @@ export function PdfEvidenceViewer({
         </div>
       </div>
 
-      {/* Rendered PDF Page + Normalized BBox Highlight Overlay */}
+      {/* Rendered PDF Page + Transparent Multiply Highlighter (never hides text!) */}
       <div className="flex flex-1 flex-col items-center overflow-auto bg-slate-100/80 p-4">
         {pageImageUrl && !imgError ? (
           <div
             className="relative overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm transition-all duration-150"
-            style={{ width: `${Math.round((680 * zoom) / 100)}px`, maxWidth: zoom === 100 ? "100%" : "none" }}
+            style={{
+              width: `${Math.round((680 * zoom) / 100)}px`,
+              maxWidth: zoom === 100 ? "100%" : "none",
+            }}
           >
             {!imgLoaded && (
               <div className="flex aspect-[8.5/11] w-full animate-pulse items-center justify-center bg-slate-100 text-xs text-slate-400">
@@ -191,22 +193,27 @@ export function PdfEvidenceViewer({
               className={`block h-auto w-full select-none ${imgLoaded ? "opacity-100" : "hidden"}`}
             />
             {imgLoaded && showHighlight && highlight?.bbox_norm && (
-              <div
-                ref={highlightRef}
-                className="bbox-highlight pointer-events-none absolute rounded-sm border-2 border-amber-700 bg-amber-300/25"
-                style={{
-                  left: `${highlight.bbox_norm.x0 * 100}%`,
-                  top: `${highlight.bbox_norm.y0 * 100}%`,
-                  width: `${Math.max((highlight.bbox_norm.x1 - highlight.bbox_norm.x0) * 100, 4)}%`,
-                  height: `${Math.max((highlight.bbox_norm.y1 - highlight.bbox_norm.y0) * 100, 2.2)}%`,
-                }}
-              >
-                {highlightLabel && (
-                  <span className="absolute -top-5 left-0 whitespace-nowrap rounded bg-amber-800 px-1.5 py-0.5 font-mono text-[9px] font-medium text-white shadow-sm">
-                    {highlightLabel}
-                  </span>
-                )}
-              </div>
+              <>
+                {/* Subtle left-margin pointer dot (sits cleanly outside the text) */}
+                <div
+                  className="pointer-events-none absolute h-2 w-1 rounded-full bg-amber-500"
+                  style={{
+                    left: `${Math.max(0.5, highlight.bbox_norm.x0 * 100 - 1.4)}%`,
+                    top: `${highlight.bbox_norm.y0 * 100 + Math.max((highlight.bbox_norm.y1 - highlight.bbox_norm.y0) * 50, 0.9) - 0.5}%`,
+                  }}
+                />
+                {/* Crisp marker-style highlight using mix-blend-multiply so text stays 100% legible */}
+                <div
+                  ref={highlightRef}
+                  className="bbox-highlight pointer-events-none absolute rounded-[2px]"
+                  style={{
+                    left: `${Math.max(0, highlight.bbox_norm.x0 * 100 - 0.3)}%`,
+                    top: `${Math.max(0, highlight.bbox_norm.y0 * 100 - 0.25)}%`,
+                    width: `${Math.min(100, Math.max((highlight.bbox_norm.x1 - highlight.bbox_norm.x0) * 100 + 0.6, 3))}%`,
+                    height: `${Math.max((highlight.bbox_norm.y1 - highlight.bbox_norm.y0) * 100 + 0.5, 1.8)}%`,
+                  }}
+                />
+              </>
             )}
           </div>
         ) : (
@@ -228,24 +235,31 @@ export function PdfEvidenceViewer({
         )}
       </div>
 
-      {/* Active Evidence Bar */}
+      {/* Active Evidence Bar (label lives safely here — never covering PDF text!) */}
       <div className="border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
         {highlight ? (
           <div className="flex items-start gap-2">
-            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
-            <div className="min-w-0">
-              <span className="font-mono font-medium text-slate-800">
-                {highlight.source_doc_id} · p.{highlight.page_number} ·{" "}
-                {Math.round(highlight.confidence * 100)}% conf
-              </span>
-              <p className="mt-0.5 truncate text-slate-600">
+            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                {highlightLabel && (
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                    {highlightLabel}
+                  </span>
+                )}
+                <span className="text-[11px] font-medium text-slate-600">
+                  {highlight.source_doc_id} · Page {highlight.page_number} ·{" "}
+                  {Math.round(highlight.confidence * 100)}% confidence
+                </span>
+              </div>
+              <p className="mt-0.5 truncate text-slate-700">
                 &ldquo;{highlight.verbatim_quote}&rdquo;
               </p>
             </div>
           </div>
         ) : (
           <span className="text-slate-500">
-            Select any extracted field or conflict on the right to jump to its exact clause bounding box.
+            Click any term on the right to highlight its exact clause in the PDF.
           </span>
         )}
       </div>

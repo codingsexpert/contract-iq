@@ -236,16 +236,46 @@ def find_quote_evidence(
     verbatim_quote: str,
     doc_type: DocumentType = DocumentType.UNKNOWN,
     confidence: float = 1.0,
+    pdf_bytes: Optional[bytes] = None,
 ) -> Optional[ClauseEvidence]:
     """Deterministically map a verbatim quote back to page_number + normalized bbox.
 
     Strategy:
-    1. Exact normalized substring match inside a single layout block.
-    2. Fallback: exact normalized substring match inside full page text.
+    1. When `pdf_bytes` is provided, use PyMuPDF `page.search_for()` for tight
+       phrase-level bounding boxes (instead of whole-line/paragraph blocks).
+    2. Otherwise fall back to normalized substring match inside layout blocks.
+    3. Final fallback: match inside full page text without bbox.
     """
     target = _normalize_whitespace(verbatim_quote)
     if not target:
         return None
+
+    if pdf_bytes:
+        try:
+            with fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
+                for page_idx in range(pdf.page_count):
+                    page = pdf.load_page(page_idx)
+                    rects = page.search_for(verbatim_quote.strip())
+                    if rects:
+                        x0 = min(r.x0 for r in rects)
+                        y0 = min(r.y0 for r in rects)
+                        x1 = max(r.x1 for r in rects)
+                        y1 = max(r.y1 for r in rects)
+                        bbox = _normalize_rect(
+                            (x0, y0, x1, y1),
+                            float(page.rect.width) or 1.0,
+                            float(page.rect.height) or 1.0,
+                        )
+                        return ClauseEvidence(
+                            source_doc_id=parsed_doc.source_doc_id,
+                            doc_type=doc_type,
+                            page_number=page_idx + 1,
+                            bbox_norm=bbox,
+                            verbatim_quote=verbatim_quote.strip(),
+                            confidence=confidence,
+                        )
+        except Exception:
+            pass
 
     for page in parsed_doc.pages:
         for block in page.blocks:

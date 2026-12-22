@@ -104,12 +104,22 @@ _SAMPLE_CATALOG: list[SampleDealMeta] = [
 ]
 
 
-def _f(parsed_doc, doc_type: DocumentType, name: str, val: Any, quote: str, conf: float = 0.96) -> ExtractedField:
+def _f(
+    parsed_doc,
+    doc_type: DocumentType,
+    name: str,
+    val: Any,
+    quote: str,
+    conf: float = 0.96,
+) -> ExtractedField:
+    pdf_path = SAMPLE_DIR / parsed_doc.filename
+    pdf_bytes = pdf_path.read_bytes() if pdf_path.exists() else None
     evidence = find_quote_evidence(
         parsed_doc=parsed_doc,
         verbatim_quote=quote,
         doc_type=doc_type,
         confidence=conf,
+        pdf_bytes=pdf_bytes,
     )
     return ExtractedField(field_name=name, value=val, evidence=evidence)
 

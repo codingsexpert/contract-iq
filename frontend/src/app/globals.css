@@ -8,15 +8,16 @@ body {
   font-family: "Google Sans", system-ui, -apple-system, sans-serif;
 }
 
-@keyframes pulse-border {
+@keyframes highlighter-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.75);
+    background-color: rgba(253, 224, 71, 0.45);
   }
   50% {
-    box-shadow: 0 0 0 4px rgba(180, 83, 9, 0.25);
+    background-color: rgba(253, 224, 71, 0.28);
   }
 }
 
 .bbox-highlight {
-  animation: pulse-border 2.2s ease-in-out infinite;
+  mix-blend-mode: multiply;
+  animation: highlighter-pulse 2.4s ease-in-out infinite;
 }

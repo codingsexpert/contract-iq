@@ -110,6 +110,7 @@ def _to_extracted_field(
     target_type: str,
     parsed_doc: ParsedDocument,
     doc_type: DocumentType,
+    pdf_bytes: Optional[bytes] = None,
 ) -> Optional[ExtractedField]:
     if raw is None or raw.value is None or raw.value.strip() == "":
         return None
@@ -125,6 +126,7 @@ def _to_extracted_field(
             verbatim_quote=raw.verbatim_quote,
             doc_type=doc_type,
             confidence=raw.confidence,
+            pdf_bytes=pdf_bytes,
         )
     return ExtractedField(
         field_name=field_name,
@@ -331,6 +333,7 @@ class GeminiContractExtractor:
                 target_type=target_type,
                 parsed_doc=parsed_doc,
                 doc_type=doc_type,
+                pdf_bytes=pdf_bytes,
             )
 
         line_items: list[LineItem] = []

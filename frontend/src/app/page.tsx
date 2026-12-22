@@ -91,6 +91,8 @@ export default function ContractIQDashboard() {
       setLoading(true);
       setError(null);
       setOverrides({});
+      setHighlight(null);
+      setHighlightLabel(null);
       setRightTab("terms");
       try {
         const resp = await fetch(`${API_URL}/api/v1/samples/${encodeURIComponent(dealId)}/load`, {
