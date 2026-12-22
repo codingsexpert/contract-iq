@@ -8,6 +8,11 @@ body {
   font-family: "Google Sans", system-ui, -apple-system, sans-serif;
 }
 
+html.dark body {
+  background-color: #090d16;
+  color: #e2e8f0;
+}
+
 @keyframes highlighter-pulse {
   0%, 100% {
     background-color: rgba(253, 224, 71, 0.45);

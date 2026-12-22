@@ -25,8 +25,8 @@ export function BillingPanel({ mode, config, onNotify }: BillingPanelProps) {
 
   if (!config) {
     return (
-      <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500">
-        Click <strong className="text-slate-800">Approve &amp; Generate</strong> below to emit the{" "}
+      <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-400">
+        Click <strong className="text-slate-800 dark:text-slate-200">Approve &amp; Generate</strong> below to emit the{" "}
         {mode === "billing" ? "invoice schedule." : "Stripe/ERP-ready JSON payload."}
       </div>
     );
@@ -70,20 +70,20 @@ export function BillingPanel({ mode, config, onNotify }: BillingPanelProps) {
         <div className="flex items-center justify-end gap-2">
           <button
             onClick={handleDownloadJson}
-            className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <Download className="h-3.5 w-3.5" />
             Download JSON
           </button>
           <button
             onClick={handleCopyJson}
-            className="flex items-center gap-1.5 rounded-md border border-slate-900 bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
+            className="flex items-center gap-1.5 rounded-md border border-slate-900 bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800 dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
           >
             {copied ? <Check className="h-3.5 w-3.5" /> : <Clipboard className="h-3.5 w-3.5" />}
             {copied ? "Copied" : "Copy JSON"}
           </button>
         </div>
-        <pre className="overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3.5 font-mono text-[11px] leading-relaxed text-slate-800">
+        <pre className="overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-[11px] leading-relaxed text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
           {JSON.stringify(config.stripe_payload, null, 2)}
         </pre>
       </div>
@@ -93,12 +93,12 @@ export function BillingPanel({ mode, config, onNotify }: BillingPanelProps) {
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-slate-500">
-          Approved by <strong className="text-slate-800">{config.approved_by}</strong>
+        <span className="text-xs text-slate-500 dark:text-slate-400">
+          Approved by <strong className="text-slate-800 dark:text-slate-200">{config.approved_by}</strong>
         </span>
         <button
           onClick={handleDownloadCsv}
-          className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+          className="flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           <Download className="h-3.5 w-3.5" />
           Download CSV
@@ -106,21 +106,21 @@ export function BillingPanel({ mode, config, onNotify }: BillingPanelProps) {
       </div>
 
       <div className="grid grid-cols-2 gap-3 text-xs">
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-          <div className="text-slate-500">Customer</div>
-          <div className="mt-1 font-semibold text-slate-900">{config.customer_name}</div>
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+          <div className="text-slate-500 dark:text-slate-400">Customer</div>
+          <div className="mt-1 font-semibold text-slate-900 dark:text-white">{config.customer_name}</div>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
-          <div className="text-slate-500">Cycle / Terms</div>
-          <div className="mt-1 font-semibold text-slate-900">
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+          <div className="text-slate-500 dark:text-slate-400">Cycle / Terms</div>
+          <div className="mt-1 font-semibold text-slate-900 dark:text-white">
             {config.billing_cycle} · Net {config.payment_terms_days}
           </div>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-lg border border-slate-200">
+      <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
         <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 text-slate-600">
+          <thead className="bg-slate-50 text-slate-600 dark:bg-slate-900 dark:text-slate-400">
             <tr>
               <th className="px-3 py-2 font-medium">#</th>
               <th className="px-3 py-2 font-medium">Invoice</th>
@@ -128,15 +128,15 @@ export function BillingPanel({ mode, config, onNotify }: BillingPanelProps) {
               <th className="px-3 py-2 font-medium text-right">Terms</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200 bg-white">
+          <tbody className="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-950">
             {config.schedule.map((row) => (
               <tr key={row.period_index}>
-                <td className="px-3 py-2 font-mono text-slate-500">{row.period_index}</td>
-                <td className="px-3 py-2 text-slate-800">{row.label}</td>
-                <td className="px-3 py-2 text-right font-mono font-medium text-slate-900">
+                <td className="px-3 py-2 text-slate-500 dark:text-slate-400">{row.period_index}</td>
+                <td className="px-3 py-2 text-slate-800 dark:text-slate-200">{row.label}</td>
+                <td className="px-3 py-2 text-right font-medium text-slate-900 dark:text-white">
                   {row.currency} {Number(row.amount).toLocaleString()}
                 </td>
-                <td className="px-3 py-2 text-right text-slate-600">
+                <td className="px-3 py-2 text-right text-slate-600 dark:text-slate-400">
                   Net {row.payment_terms_days}
                 </td>
               </tr>

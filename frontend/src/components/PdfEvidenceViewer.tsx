@@ -82,9 +82,9 @@ export function PdfEvidenceViewer({
   }
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-950">
       {/* Toolbar: Document Tabs + Page Controls + Zoom */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/70">
         <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
           {documents.map((doc) => {
             const isActive = doc.source_doc_id === activeFilename;
@@ -94,15 +94,17 @@ export function PdfEvidenceViewer({
                 onClick={() => onSelectDocument(doc.source_doc_id)}
                 className={`flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition ${
                   isActive
-                    ? "border-slate-900 bg-slate-900 text-white"
-                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                    ? "border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600"
                 }`}
               >
                 <FileText className="h-3.5 w-3.5 shrink-0" />
                 <span className="max-w-[140px] truncate">{doc.source_doc_id}</span>
                 <span
                   className={`rounded px-1 py-0.5 text-[9px] uppercase ${
-                    isActive ? "bg-white/15 text-slate-100" : "bg-slate-100 text-slate-500"
+                    isActive
+                      ? "bg-white/15 text-slate-100 dark:bg-slate-900/15 dark:text-slate-800"
+                      : "bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
                   }`}
                 >
                   {doc.doc_type.replace("_", " ")}
@@ -113,21 +115,23 @@ export function PdfEvidenceViewer({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          <div className="hidden items-center gap-0.5 rounded-md border border-slate-200 bg-white p-0.5 sm:flex">
+          <div className="hidden items-center gap-0.5 rounded-md border border-slate-200 bg-white p-0.5 sm:flex dark:border-slate-700 dark:bg-slate-900">
             <button
               onClick={() => stepZoom(-1)}
               disabled={zoom <= ZOOM_STEPS[0]}
-              className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+              className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
               title="Zoom out"
               aria-label="Zoom out"
             >
               <Minus className="h-3 w-3" />
             </button>
-            <span className="w-10 text-center text-[10px] font-medium text-slate-600">{zoom}%</span>
+            <span className="w-10 text-center text-[10px] font-medium text-slate-600 dark:text-slate-300">
+              {zoom}%
+            </span>
             <button
               onClick={() => stepZoom(1)}
               disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
-              className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+              className="rounded p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
               title="Zoom in"
               aria-label="Zoom in"
             >
@@ -136,7 +140,7 @@ export function PdfEvidenceViewer({
             {zoom !== 100 && (
               <button
                 onClick={() => setZoom(100)}
-                className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                className="rounded p-1 text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
                 title="Reset zoom"
                 aria-label="Reset zoom"
               >
@@ -149,19 +153,19 @@ export function PdfEvidenceViewer({
             <button
               onClick={() => onSelectPage(Math.max(1, activePage - 1))}
               disabled={activePage <= 1}
-              className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 transition hover:bg-slate-100 disabled:opacity-35"
+              className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 transition hover:bg-slate-100 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
               title="Previous page"
               aria-label="Previous page"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
             </button>
-            <span className="px-1.5 text-xs font-medium text-slate-600">
+            <span className="px-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
               {activePage} / {totalPages}
             </span>
             <button
               onClick={() => onSelectPage(Math.min(totalPages, activePage + 1))}
               disabled={activePage >= totalPages}
-              className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 transition hover:bg-slate-100 disabled:opacity-35"
+              className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 transition hover:bg-slate-100 disabled:opacity-35 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
               title="Next page"
               aria-label="Next page"
             >
@@ -171,8 +175,8 @@ export function PdfEvidenceViewer({
         </div>
       </div>
 
-      {/* Rendered PDF Page + Transparent Multiply Highlighter (never hides text!) */}
-      <div className="flex flex-1 flex-col items-center overflow-auto bg-slate-100/80 p-4">
+      {/* Rendered PDF Page + Transparent Multiply Highlighter (PDF paper stays crisp white!) */}
+      <div className="flex flex-1 flex-col items-center overflow-auto bg-slate-100/80 p-4 dark:bg-slate-900/50">
         {pageImageUrl && !imgError ? (
           <div
             className="relative shrink-0 overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm transition-all duration-150"
@@ -239,29 +243,29 @@ export function PdfEvidenceViewer({
       </div>
 
       {/* Active Evidence Bar (label lives safely here — never covering PDF text!) */}
-      <div className="border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs">
+      <div className="border-t border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-900/80">
         {highlight ? (
           <div className="flex items-start gap-2">
-            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 {highlightLabel && (
-                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900">
+                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 dark:bg-amber-500/20 dark:text-amber-200">
                     {highlightLabel}
                   </span>
                 )}
-                <span className="text-[11px] font-medium text-slate-600">
+                <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                   {highlight.source_doc_id} · Page {highlight.page_number} ·{" "}
                   {Math.round(highlight.confidence * 100)}% confidence
                 </span>
               </div>
-              <p className="mt-0.5 truncate text-slate-700">
+              <p className="mt-0.5 truncate text-slate-700 dark:text-slate-300">
                 &ldquo;{highlight.verbatim_quote}&rdquo;
               </p>
             </div>
           </div>
         ) : (
-          <span className="text-slate-500">
+          <span className="text-slate-500 dark:text-slate-400">
             Click any term on the right to highlight its exact clause in the PDF.
           </span>
         )}

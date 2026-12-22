@@ -71,9 +71,12 @@ export function TermsSkeleton() {
   return (
     <div className="space-y-3" aria-busy="true" aria-label="Loading contract terms">
       {[1, 2, 3, 4].map((n) => (
-        <div key={n} className="animate-pulse rounded-xl border border-slate-200 bg-white p-4">
-          <div className="h-3.5 w-28 rounded bg-slate-200" />
-          <div className="mt-2.5 h-4 w-44 rounded bg-slate-100" />
+        <div
+          key={n}
+          className="animate-pulse rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+        >
+          <div className="h-3.5 w-28 rounded bg-slate-200 dark:bg-slate-800" />
+          <div className="mt-2.5 h-4 w-44 rounded bg-slate-100 dark:bg-slate-800/70" />
         </div>
       ))}
     </div>
@@ -134,11 +137,10 @@ export function TermsPanel({
 
   return (
     <div className="space-y-4">
-      {/* Simple Plain-English Alerts */}
       {deal.validation.conflicts.length > 0 && (
-        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-amber-900">
-            <AlertTriangle className="h-4 w-4 text-amber-700" />
+        <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 dark:border-amber-500/30 dark:bg-amber-500/10">
+          <div className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+            <AlertTriangle className="h-4 w-4 text-amber-700 dark:text-amber-400" />
             {deal.validation.conflicts.length} conflicting term
             {deal.validation.conflicts.length > 1 ? "s" : ""} found — click to check in PDF
           </div>
@@ -154,33 +156,33 @@ export function TermsPanel({
                   onJumpToEvidence(fld.evidence, FRIENDLY_LABELS[c.field_name] ?? c.field_name);
                 }
               }}
-              className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-left text-xs transition hover:border-amber-400"
+              className="w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-left text-xs transition hover:border-amber-400 dark:border-amber-500/25 dark:bg-slate-900/90 dark:hover:border-amber-400/60"
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-slate-900">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
                   {FRIENDLY_LABELS[c.field_name] ?? c.field_name}
                 </span>
-                <span className="text-[11px] font-medium text-amber-800">
+                <span className="text-[11px] font-medium text-amber-800 dark:text-amber-300">
                   Suggested: {formatDisplayValue(c.field_name, c.recommended_value)}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] text-slate-600">{c.note}</p>
+              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">{c.note}</p>
             </button>
           ))}
         </div>
       )}
 
       {deal.validation.issues.length > 0 && (
-        <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5">
-          <div className="flex items-center gap-2 text-xs font-semibold text-rose-900">
-            <ShieldAlert className="h-4 w-4 text-rose-700" />
+        <div className="space-y-1.5 rounded-xl border border-rose-200 bg-rose-50/70 p-3.5 dark:border-rose-500/30 dark:bg-rose-500/10">
+          <div className="flex items-center gap-2 text-xs font-semibold text-rose-900 dark:text-rose-200">
+            <ShieldAlert className="h-4 w-4 text-rose-700 dark:text-rose-400" />
             Please check {deal.validation.issues.length} billing issue
             {deal.validation.issues.length > 1 ? "s" : ""}
           </div>
           {deal.validation.issues.map((issue, idx) => (
             <div
               key={`${issue.rule}-${idx}`}
-              className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs text-slate-700"
+              className="rounded-lg border border-rose-200 bg-white px-3 py-2 text-xs text-slate-700 dark:border-rose-500/25 dark:bg-slate-900/90 dark:text-slate-300"
             >
               {issue.message}
             </div>
@@ -188,17 +190,18 @@ export function TermsPanel({
         </div>
       )}
 
-      {/* Simple Toggle: All vs Needs Review */}
       {flaggedCount > 0 && (
         <div className="flex items-center justify-between">
-          <span className="text-xs text-slate-500">
+          <span className="text-xs text-slate-500 dark:text-slate-400">
             Click any item to highlight it in the contract.
           </span>
-          <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+          <div className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-900">
             <button
               onClick={() => setOnlyFlagged(false)}
               className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                !onlyFlagged ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
+                !onlyFlagged
+                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white"
+                  : "text-slate-500 dark:text-slate-400"
               }`}
             >
               All ({termRows.length})
@@ -206,7 +209,9 @@ export function TermsPanel({
             <button
               onClick={() => setOnlyFlagged(true)}
               className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition ${
-                onlyFlagged ? "bg-white text-slate-900 shadow-sm" : "text-slate-500"
+                onlyFlagged
+                  ? "bg-white text-slate-900 shadow-sm dark:bg-slate-800 dark:text-white"
+                  : "text-slate-500 dark:text-slate-400"
               }`}
             >
               Needs review ({flaggedCount})
@@ -215,13 +220,12 @@ export function TermsPanel({
         </div>
       )}
 
-      {/* Clean Grouped Rows (Progressive Disclosure: Edit input hidden until clicked!) */}
       {grouped.map((group) => (
         <div key={group.name} className="space-y-1.5">
-          <h2 className="px-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <h2 className="px-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
             {group.name}
           </h2>
-          <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="divide-y divide-slate-100 overflow-hidden rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950">
             {group.rows.map((row, idx) => {
               const f = row.field;
               const label = FRIENDLY_LABELS[f.field_name] ?? f.field_name;
@@ -246,19 +250,23 @@ export function TermsPanel({
                     }
                   }}
                   className={`cursor-pointer px-4 py-3 transition focus:outline-none ${
-                    isSelected ? "bg-amber-50/60" : "hover:bg-slate-50"
+                    isSelected
+                      ? "bg-amber-50/60 dark:bg-amber-500/10"
+                      : "hover:bg-slate-50 dark:hover:bg-slate-900/70"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-slate-500">{label}</span>
+                        <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                          {label}
+                        </span>
                         {hasOverride ? (
-                          <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white">
+                          <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-medium text-white dark:bg-slate-100 dark:text-slate-900">
                             Edited
                           </span>
                         ) : isFlagged ? (
-                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                          <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
                             {f.status === "CONFLICT" ? "Conflict" : "Verify"}
                           </span>
                         ) : null}
@@ -267,13 +275,15 @@ export function TermsPanel({
                       <div className="mt-0.5 flex flex-wrap items-center gap-2">
                         <span
                           className={`text-sm font-semibold ${
-                            hasOverride ? "text-slate-400 line-through" : "text-slate-900"
+                            hasOverride
+                              ? "text-slate-400 line-through dark:text-slate-500"
+                              : "text-slate-900 dark:text-slate-100"
                           }`}
                         >
                           {formatDisplayValue(f.field_name, f.value)}
                         </span>
                         {hasOverride && (
-                          <span className="text-sm font-semibold text-slate-900">
+                          <span className="text-sm font-semibold text-slate-900 dark:text-white">
                             → {pendingOverride}
                           </span>
                         )}
@@ -284,14 +294,14 @@ export function TermsPanel({
                       className="flex shrink-0 items-center gap-2"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <span className="hidden text-[11px] text-slate-400 sm:inline">
+                      <span className="hidden text-[11px] text-slate-400 sm:inline dark:text-slate-500">
                         {row.docType.replace("_", " ")} · p.{f.evidence?.page_number ?? "?"}
                       </span>
                       <button
                         onClick={() =>
                           setEditingField(isEditing ? null : `${row.docId}-${f.field_name}`)
                         }
-                        className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-300 hover:text-slate-900"
+                        className="flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
                       >
                         <Pencil className="h-3 w-3" />
                         {hasOverride ? "Change" : "Edit"}
@@ -313,7 +323,7 @@ export function TermsPanel({
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === "Escape") setEditingField(null);
                         }}
-                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none"
+                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-slate-900 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-slate-400"
                       />
                       {hasOverride && (
                         <button
@@ -321,7 +331,7 @@ export function TermsPanel({
                             onOverrideChange(f.field_name, "");
                             setEditingField(null);
                           }}
-                          className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+                          className="rounded-lg border border-slate-200 px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                           title="Reset"
                         >
                           <X className="h-3.5 w-3.5" />
@@ -329,7 +339,7 @@ export function TermsPanel({
                       )}
                       <button
                         onClick={() => setEditingField(null)}
-                        className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
+                        className="rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
                       >
                         <Check className="h-3.5 w-3.5" />
                       </button>
@@ -342,34 +352,39 @@ export function TermsPanel({
         </div>
       ))}
 
-      {/* Clean Line Items Table */}
       {allLineItems.length > 0 && (
         <div className="space-y-1.5">
-          <div className="flex items-center gap-1.5 px-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <div className="flex items-center gap-1.5 px-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500">
             <Table2 className="h-3.5 w-3.5" />
             Pricing Items
           </div>
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500">
+              <thead className="bg-slate-50 text-slate-500 dark:bg-slate-900 dark:text-slate-400">
                 <tr>
                   <th className="px-3.5 py-2 font-medium">Item</th>
                   <th className="px-3 py-2 text-right font-medium">Qty</th>
-                  <th className="px-3.5 py-2 text-right font-medium">Annual</th>
+                  <th className="px-3 py-2 text-right font-medium">Annual</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {allLineItems.map(({ docId, item }, i) => (
                   <tr
                     key={`${docId}-${item.description}-${i}`}
                     onClick={() => onJumpToEvidence(item.evidence, item.description)}
-                    className={item.evidence ? "cursor-pointer hover:bg-amber-50/50" : ""}
+                    className={
+                      item.evidence
+                        ? "cursor-pointer hover:bg-amber-50/50 dark:hover:bg-amber-500/10"
+                        : ""
+                    }
                   >
-                    <td className="px-3.5 py-2.5 text-slate-800">{item.description}</td>
-                    <td className="px-3 py-2.5 text-right text-slate-500">
+                    <td className="px-3.5 py-2.5 text-slate-800 dark:text-slate-200">
+                      {item.description}
+                    </td>
+                    <td className="px-3 py-2.5 text-right text-slate-500 dark:text-slate-400">
                       {item.quantity ?? "—"}
                     </td>
-                    <td className="px-3.5 py-2.5 text-right font-semibold text-slate-900">
+                    <td className="px-3 py-2.5 text-right font-semibold text-slate-900 dark:text-white">
                       {item.annual_amount !== null
                         ? `$${Number(item.annual_amount).toLocaleString()}`
                         : "—"}

@@ -62,6 +62,24 @@ export default function ContractIQDashboard() {
   const [reviewer, setReviewer] = useState("mukesh@finance");
   const [rightTab, setRightTab] = useState<"terms" | "billing" | "stripe" | "audit">("terms");
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
+  const [isDark, setIsDark] = useState(false);
+
+  useEffect(() => {
+    const saved = typeof window !== "undefined" ? window.localStorage.getItem("contractiq-theme") : null;
+    if (saved === "dark") {
+      setIsDark(true);
+      document.documentElement.classList.add("dark");
+    }
+  }, []);
+
+  const toggleTheme = useCallback(() => {
+    setIsDark((prev) => {
+      const next = !prev;
+      document.documentElement.classList.toggle("dark", next);
+      window.localStorage.setItem("contractiq-theme", next ? "dark" : "light");
+      return next;
+    });
+  }, []);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -246,45 +264,47 @@ export default function ContractIQDashboard() {
   const issuesCount = deal?.validation.issues.length ?? 0;
   const statusSummary =
     deal?.status === "APPROVED"
-      ? { label: "Approved", detail: "Billing plan generated", tone: "text-emerald-700" }
+      ? { label: "Approved", detail: "Billing plan generated", tone: "text-emerald-700 dark:text-emerald-400" }
       : deal?.status === "REJECTED"
-      ? { label: "Rejected", detail: "No billing plan created", tone: "text-rose-700" }
+      ? { label: "Rejected", detail: "No billing plan created", tone: "text-rose-700 dark:text-rose-400" }
       : conflictsCount + issuesCount > 0
       ? {
           label: "Needs review",
           detail: `${conflictsCount} conflict${conflictsCount === 1 ? "" : "s"} · ${issuesCount} issue${issuesCount === 1 ? "" : "s"}`,
-          tone: "text-amber-700",
+          tone: "text-amber-700 dark:text-amber-400",
         }
-      : { label: "Ready to approve", detail: "No conflicts or math errors", tone: "text-emerald-700" };
+      : { label: "Ready to approve", detail: "No conflicts or math errors", tone: "text-emerald-700 dark:text-emerald-400" };
 
   return (
-    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
+    <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 dark:bg-[#090d16] dark:text-slate-100">
       <DealHeader
         samples={samples}
         activeDealId={deal?.deal_id ?? ""}
         isSampleDeal={isSampleDeal}
         loading={loading}
+        isDark={isDark}
+        onToggleTheme={toggleTheme}
         onSelectSample={(id) => void loadSample(id)}
         onUploadFiles={(files) => void handleUploadFiles(files)}
       />
 
       {/* Friendly 3-Step Guide Strip */}
-      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-1 px-5 pt-3 text-xs text-slate-500">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center gap-x-6 gap-y-1 px-5 pt-3 text-xs text-slate-500 dark:text-slate-400">
         <span>
-          <strong className="font-semibold text-slate-800">1.</strong> Pick a sample or upload PDF
+          <strong className="font-semibold text-slate-800 dark:text-slate-200">1.</strong> Pick a sample or upload PDF
         </span>
         <span>
-          <strong className="font-semibold text-slate-800">2.</strong> Click any term to verify in the contract
+          <strong className="font-semibold text-slate-800 dark:text-slate-200">2.</strong> Click any term to verify in the contract
         </span>
         <span>
-          <strong className="font-semibold text-slate-800">3.</strong> Click Approve to generate billing
+          <strong className="font-semibold text-slate-800 dark:text-slate-200">3.</strong> Click Approve to generate billing
         </span>
       </div>
 
       {slowWake && (
         <div className="mx-auto mt-3 w-full max-w-[1440px] px-5">
-          <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 shadow-sm">
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-700" />
+          <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs text-slate-600 shadow-sm dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-slate-700 dark:text-slate-300" />
             <span>Starting up the server (first load takes a few seconds)...</span>
           </div>
         </div>
@@ -292,7 +312,7 @@ export default function ContractIQDashboard() {
 
       {error && (
         <div className="mx-auto mt-3 w-full max-w-[1440px] px-5">
-          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800">
+          <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-800 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
             <ShieldAlert className="h-4 w-4 shrink-0" />
             <span>{error}</span>
           </div>
@@ -319,17 +339,19 @@ export default function ContractIQDashboard() {
           />
         </section>
 
-        <section className="flex h-[calc(100vh-175px)] min-h-[520px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-6">
+        <section className="flex h-[calc(100vh-175px)] min-h-[520px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-6 dark:border-slate-800 dark:bg-slate-950">
           {/* Plain-English Status Header */}
           {deal && (
-            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-3">
+            <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-slate-800 dark:bg-slate-900/60">
               <div>
                 <div className={`text-sm font-semibold ${statusSummary.tone}`}>
                   {statusSummary.label}
                 </div>
-                <div className="text-xs text-slate-500">{statusSummary.detail}</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">
+                  {statusSummary.detail}
+                </div>
               </div>
-              <div className="text-right text-[11px] text-slate-500">
+              <div className="text-right text-[11px] text-slate-500 dark:text-slate-400">
                 {deal.documents.length} document{deal.documents.length === 1 ? "" : "s"} analyzed
               </div>
             </div>
@@ -337,7 +359,7 @@ export default function ContractIQDashboard() {
 
           {/* Clean Simple Tabs */}
           <div
-            className="flex items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-3 pt-1.5"
+            className="flex items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-3 pt-1.5 dark:border-slate-800 dark:bg-slate-900/60"
             role="tablist"
             aria-label="Review panels"
           >
@@ -357,8 +379,8 @@ export default function ContractIQDashboard() {
                   onClick={() => setRightTab(tab.id as typeof rightTab)}
                   className={`flex items-center gap-1.5 rounded-t-lg border-x border-t px-3.5 py-2 text-xs font-medium transition ${
                     active
-                      ? "border-slate-200 bg-white text-slate-900"
-                      : "border-transparent text-slate-500 hover:text-slate-800"
+                      ? "border-slate-200 bg-white text-slate-900 dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                      : "border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
