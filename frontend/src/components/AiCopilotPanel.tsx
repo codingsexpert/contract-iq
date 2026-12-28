@@ -31,7 +31,9 @@ interface AiCopilotPanelProps {
   dealId: string;
   insightsVersion: number;
   activeDealDocs: string[];
+  sampleDealIds: string[];
   onJumpToCitation: (ev: ClauseEvidence, label: string) => void;
+  onJumpCrossDeal: (targetDealId: string, ev: ClauseEvidence, label: string) => void;
 }
 
 const PRESET_QUESTIONS = [
@@ -51,7 +53,9 @@ export default function AiCopilotPanel({
   dealId,
   insightsVersion,
   activeDealDocs,
+  sampleDealIds,
   onJumpToCitation,
+  onJumpCrossDeal,
 }: AiCopilotPanelProps) {
   const [subTab, setSubTab] = useState<AiSubTab>("rag");
   const [question, setQuestion] = useState("");
@@ -268,34 +272,43 @@ export default function AiCopilotPanel({
 
               <div className="citationList">
                 {ragResult.citations.map((hit) => {
-                  const canJump = activeDealDocs.includes(hit.chunk.source_doc_id);
+                  const inCurrentDeal = activeDealDocs.includes(hit.chunk.source_doc_id);
+                  const canSwitchDeal =
+                    !inCurrentDeal && sampleDealIds.includes(hit.chunk.deal_id);
+                  const clickable = inCurrentDeal || canSwitchDeal;
                   return (
                     <button
                       key={hit.chunk.id}
                       type="button"
-                      className={canJump ? "citationCard clickable" : "citationCard"}
+                      className={clickable ? "citationCard clickable" : "citationCard"}
                       onClick={() => {
-                        if (!canJump) return;
-                        onJumpToCitation(
-                          {
-                            source_doc_id: hit.chunk.source_doc_id,
-                            doc_type: hit.chunk.doc_type,
-                            page_number: hit.chunk.page_number,
-                            bbox_norm: hit.chunk.bbox_norm,
-                            verbatim_quote: hit.chunk.content.slice(0, 140),
-                            confidence: hit.final_score,
-                          },
-                          `[${hit.citation_index}] ${hit.chunk.section_title ?? "Citation"}`
-                        );
+                        if (!clickable) return;
+                        const ev: ClauseEvidence = {
+                          source_doc_id: hit.chunk.source_doc_id,
+                          doc_type: hit.chunk.doc_type,
+                          page_number: hit.chunk.page_number,
+                          bbox_norm: hit.chunk.bbox_norm,
+                          verbatim_quote: hit.chunk.content.slice(0, 140),
+                          confidence: hit.final_score,
+                        };
+                        const label = `[${hit.citation_index}] ${hit.chunk.section_title ?? "Citation"}`;
+                        if (inCurrentDeal) {
+                          onJumpToCitation(ev, label);
+                        } else {
+                          onJumpCrossDeal(hit.chunk.deal_id, ev, label);
+                        }
                       }}
                     >
                       <div className="citationHead">
                         <strong>
                           [{hit.citation_index}] {hit.chunk.customer_name ?? hit.chunk.deal_id}
                         </strong>
-                        <span className="sourceChip">
-                          {hit.chunk.doc_type.replace("_", " ")} · p.{hit.chunk.page_number}
-                        </span>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          {canSwitchDeal && <span className="badge accent">Open deal →</span>}
+                          <span className="sourceChip">
+                            {hit.chunk.doc_type.replace("_", " ")} · p.{hit.chunk.page_number}
+                          </span>
+                        </div>
                       </div>
                       <p className="citationSnippet">{hit.chunk.content.slice(0, 180)}{hit.chunk.content.length > 180 ? "..." : ""}</p>
                       <div className="scoreRow">

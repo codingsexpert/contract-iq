@@ -7,6 +7,7 @@ import PdfViewer from "@/components/PdfViewer";
 import BillingTruthCard from "@/components/BillingTruthCard";
 import ConflictCard, { type UiConflict } from "@/components/ConflictCard";
 import VerifiedTerms, { type VerifiedTermItem } from "@/components/VerifiedTerms";
+import LineItemsCard, { type UiLineItem } from "@/components/LineItemsCard";
 import AiCopilotPanel from "@/components/AiCopilotPanel";
 import { CheckIcon, AlertIcon } from "@/components/icons";
 import type {
@@ -132,6 +133,7 @@ export default function Page() {
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const [approvedSnapshot, setApprovedSnapshot] = useState<string | null>(null);
   const [insightsVersion, setInsightsVersion] = useState(0);
+  const [uploadStage, setUploadStage] = useState<{ label: string; pct: number } | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -148,14 +150,17 @@ export default function Page() {
   }, []);
 
   const loadSample = useCallback(
-    async (dealId: string) => {
+    async (
+      dealId: string,
+      opts?: { keepTab?: boolean; focusEvidence?: { ev: ClauseEvidence; label: string } }
+    ) => {
       setIsLoadingDeal(true);
       setError(null);
       setHighlight(null);
       setHighlightLabel(null);
       setOverrides({});
       setApprovedSnapshot(null);
-      setActiveTab("terms");
+      if (!opts?.keepTab) setActiveTab("terms");
       try {
         const resp = await fetch(`${API_URL}/api/v1/samples/${encodeURIComponent(dealId)}/load`, {
           method: "POST",
@@ -175,14 +180,21 @@ export default function Page() {
         setResolved(nextResolved);
         setSelectedConflictId(data.validation.conflicts[0]?.field_name ?? "");
 
-        const firstDoc = data.documents[data.documents.length - 1] ?? data.documents[0];
-        if (firstDoc) {
-          setActiveDoc(firstDoc.source_doc_id);
-          setActivePage(1);
-          const firstEv = firstDoc.payment_terms_days?.evidence ?? firstDoc.customer_name?.evidence ?? null;
-          if (firstEv) {
-            setHighlight(firstEv);
-            setHighlightLabel(firstDoc.payment_terms_days ? "Payment Terms" : "Customer");
+        if (opts?.focusEvidence) {
+          setActiveDoc(opts.focusEvidence.ev.source_doc_id);
+          setActivePage(opts.focusEvidence.ev.page_number);
+          setHighlight(opts.focusEvidence.ev);
+          setHighlightLabel(opts.focusEvidence.label);
+        } else {
+          const firstDoc = data.documents[data.documents.length - 1] ?? data.documents[0];
+          if (firstDoc) {
+            setActiveDoc(firstDoc.source_doc_id);
+            setActivePage(1);
+            const firstEv = firstDoc.payment_terms_days?.evidence ?? firstDoc.customer_name?.evidence ?? null;
+            if (firstEv) {
+              setHighlight(firstEv);
+              setHighlightLabel(firstDoc.payment_terms_days ? "Payment Terms" : "Customer");
+            }
           }
         }
         await refreshAudit(dealId);
@@ -213,6 +225,7 @@ export default function Page() {
 
   async function handleUploadFiles(files: FileList) {
     setIsUploading(true);
+    setUploadStage({ label: "Validating PDF upload...", pct: 12 });
     setError(null);
     setHighlight(null);
     setHighlightLabel(null);
@@ -223,15 +236,67 @@ export default function Page() {
     formData.append("deal_id", `upload-${Date.now().toString().slice(-5)}`);
     Array.from(files).forEach((file) => formData.append("files", file));
     try {
-      const resp = await fetch(`${API_URL}/api/v1/analyze`, {
+      let data: DealAnalysisResponse | null = null;
+
+      // Try real-time SSE streaming endpoint first for live step progress
+      const streamResp = await fetch(`${API_URL}/api/v1/analyze/stream`, {
         method: "POST",
         body: formData,
       });
-      if (!resp.ok) {
-        const body = await resp.json().catch(() => ({}));
-        throw new Error(body.detail || `Upload failed (${resp.status})`);
+
+      if (
+        streamResp.ok &&
+        streamResp.body &&
+        (streamResp.headers.get("content-type") ?? "").includes("text/event-stream")
+      ) {
+        const reader = streamResp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split("\n\n");
+          buffer = frames.pop() ?? "";
+          for (const frame of frames) {
+            const dataLine = frame
+              .split("\n")
+              .find((ln) => ln.startsWith("data:"));
+            if (!dataLine) continue;
+            const evt = JSON.parse(dataLine.slice(5).trim());
+            if (evt.stage === "error") {
+              throw new Error(evt.message || "Analysis pipeline failed.");
+            }
+            if (evt.label && typeof evt.pct === "number") {
+              setUploadStage({ label: evt.label, pct: evt.pct });
+            }
+            if (evt.stage === "complete" && evt.result) {
+              data = evt.result as DealAnalysisResponse;
+            }
+          }
+        }
+      } else if (!streamResp.ok && streamResp.status !== 404 && streamResp.status !== 405) {
+        const body = await streamResp.json().catch(() => ({}));
+        throw new Error(body.detail || `Upload failed (${streamResp.status})`);
       }
-      const data: DealAnalysisResponse = await resp.json();
+
+      // Graceful fallback to standard POST /analyze
+      if (!data) {
+        setUploadStage({ label: "Analyzing contract with Gemini...", pct: 55 });
+        const resp = await fetch(`${API_URL}/api/v1/analyze`, {
+          method: "POST",
+          body: formData,
+        });
+        if (!resp.ok) {
+          const body = await resp.json().catch(() => ({}));
+          throw new Error(body.detail || `Upload failed (${resp.status})`);
+        }
+        data = (await resp.json()) as DealAnalysisResponse;
+      }
+      if (!data) {
+        throw new Error("Analysis completed without returning deal data.");
+      }
+
       setDeal(data);
       setIsSampleDeal(false);
       const nextChoices: Record<string, string> = {};
@@ -246,11 +311,13 @@ export default function Page() {
       setActiveDoc(data.documents[0]?.source_doc_id ?? "");
       setActivePage(1);
       setAuditLogs([]);
+      await refreshAudit(data.deal_id);
       notify(`Analyzed ${files.length} PDF document(s).`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setIsUploading(false);
+      setUploadStage(null);
     }
   }
 
@@ -312,6 +379,63 @@ export default function Page() {
         item.value.toLowerCase().includes(q)
     );
   }, [deal, dealCurrency, conflictFieldSet, searchQuery]);
+
+  const allLineItems: UiLineItem[] = useMemo(() => {
+    if (!deal) return [];
+    const ordered = [...deal.documents].reverse();
+    const firstWithItems = ordered.find((d) => d.line_items && d.line_items.length > 0);
+    if (!firstWithItems) return [];
+    return firstWithItems.line_items.map((item) => ({
+      ...item,
+      sourceDocId: firstWithItems.source_doc_id,
+      docType: firstWithItems.doc_type,
+    }));
+  }, [deal]);
+
+  const statedLineTotal = useMemo(() => {
+    if (!deal) return null;
+    const raw =
+      deal.validation.resolved_terms.total_contract_value ??
+      deal.validation.resolved_terms.annual_recurring_revenue;
+    const n = Number(raw);
+    return raw !== undefined && raw !== null && !Number.isNaN(n) ? n : null;
+  }, [deal]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "Escape") {
+        setHighlight(null);
+        setHighlightLabel(null);
+        return;
+      }
+      if (!uiConflicts.length) return;
+      if (e.key.toLowerCase() === "j" || e.key.toLowerCase() === "k") {
+        const dir = e.key.toLowerCase() === "j" ? 1 : -1;
+        const currIdx = Math.max(
+          0,
+          uiConflicts.findIndex((c) => c.id === selectedConflictId)
+        );
+        const nextIdx = (currIdx + dir + uiConflicts.length) % uiConflicts.length;
+        const nextConflict = uiConflicts[nextIdx];
+        if (nextConflict) {
+          setActiveTab("terms");
+          jumpToConflict(nextConflict.id);
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   const resolvedCount = uiConflicts.filter((c) => resolved[c.id]).length;
   const allResolved = resolvedCount === uiConflicts.length;
@@ -524,7 +648,22 @@ export default function Page() {
           </div>
         )}
 
-        {(isLoadingDeal || isUploading) && !deal && (
+        {isUploading && uploadStage && (
+          <div className="uploadProgressBanner" role="status" aria-live="polite">
+            <div className="uploadProgressTop">
+              <strong>{uploadStage.label}</strong>
+              <span className="sourceChip">{uploadStage.pct}%</span>
+            </div>
+            <div className="progressBar" style={{ margin: 0 }}>
+              <div
+                className="progressFill"
+                style={{ width: `${Math.min(100, Math.max(5, uploadStage.pct))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {(isLoadingDeal || isUploading) && !deal && !uploadStage && (
           <div className="bannerAlert info">Loading contract intelligence workspace...</div>
         )}
 
@@ -728,6 +867,19 @@ export default function Page() {
                       setHighlightLabel(label);
                     }}
                   />
+
+                  <LineItemsCard
+                    items={allLineItems}
+                    currency={dealCurrency}
+                    statedTotal={statedLineTotal}
+                    onJumpToEvidence={(ev, label) => {
+                      if (!ev) return;
+                      setActiveDoc(ev.source_doc_id);
+                      setActivePage(ev.page_number);
+                      setHighlight(ev);
+                      setHighlightLabel(label);
+                    }}
+                  />
                 </>
               )}
 
@@ -843,11 +995,19 @@ export default function Page() {
                   dealId={deal.deal_id}
                   insightsVersion={insightsVersion}
                   activeDealDocs={deal.documents.map((d) => d.source_doc_id)}
+                  sampleDealIds={samples.map((s) => s.deal_id)}
                   onJumpToCitation={(ev, label) => {
                     setActiveDoc(ev.source_doc_id);
                     setActivePage(ev.page_number);
                     setHighlight(ev);
                     setHighlightLabel(label);
+                  }}
+                  onJumpCrossDeal={(targetDealId, ev, label) => {
+                    void loadSample(targetDealId, {
+                      keepTab: true,
+                      focusEvidence: { ev, label },
+                    });
+                    notify(`Switched to ${targetDealId} & highlighted clause.`);
                   }}
                 />
               )}
@@ -859,6 +1019,29 @@ export default function Page() {
                       <p className="sectionLabel">Immutable audit trail</p>
                       <h2>Review history</h2>
                     </div>
+                    <button
+                      className="ghostBtn small"
+                      onClick={() => {
+                        const packet = {
+                          deal_id: deal.deal_id,
+                          status: deal.status,
+                          exported_at: new Date().toISOString(),
+                          resolved_terms: deal.validation.resolved_terms,
+                          conflicts: deal.validation.conflicts,
+                          validation_issues: deal.validation.issues,
+                          billing_config: deal.billing_config,
+                          audit_trail: auditLogs,
+                        };
+                        downloadFile(
+                          `${deal.deal_id}-audit-report.json`,
+                          JSON.stringify(packet, null, 2),
+                          "application/json"
+                        );
+                        notify("Downloaded audit report JSON.");
+                      }}
+                    >
+                      Download Audit Report
+                    </button>
                   </div>
                   {auditLogs.length === 0 ? (
                     <p className="cardNote">No audit entries yet.</p>

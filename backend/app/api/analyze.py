@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -11,13 +12,17 @@ from typing import Any, Optional
 
 import pymupdf
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
 from app.ai.feedback import get_feedback_store
 from app.config import get_settings
-from app.db.repository import persist_audit_log_async, persist_billing_config_async
+from app.db.repository import (
+    persist_audit_log_async,
+    persist_billing_config_async,
+    persist_deal_snapshot_async,
+)
 from app.graph.workflow import build_contract_workflow
 from app.guardrails import enforce_page_limit, enforce_rate_limit, validate_pdf_upload
 from app.parser.pdf_parser import render_page_to_png_bytes
@@ -120,6 +125,12 @@ async def analyze_deal(
         actor="contractiq-engine",
         note=f"Analyzed {len(raw_files)} uploaded PDF(s).",
     )
+    persist_deal_snapshot_async(
+        deal_id=resolved_deal_id,
+        documents=result.get("extracted_docs", []),
+        risk_score=result["validation"].risk_score,
+        status="NEEDS_REVIEW",
+    )
     from app.api.deals import _DEAL_STORE
 
     _DEAL_STORE[resolved_deal_id] = {
@@ -155,6 +166,159 @@ async def analyze_deal(
         documents=result.get("extracted_docs", []),
         validation=result["validation"],
         billing_config=result.get("billing_config"),
+    )
+
+
+def _sse_frame(payload: dict[str, Any]) -> str:
+    return f"data: {json.dumps(payload, default=str)}\n\n"
+
+
+@router.post("/analyze/stream")
+async def analyze_deal_stream(
+    request: Request,
+    deal_id: str = Form(default=""),
+    files: list[UploadFile] = File(...),
+) -> StreamingResponse:
+    """Stream real-time Server-Sent Events (SSE) progress during contract PDF analysis."""
+    settings = get_settings()
+    enforce_rate_limit(request, "analyze", max_requests=settings.analyze_rate_limit_per_min)
+
+    if not files:
+        raise HTTPException(status_code=400, detail="Upload at least one PDF file.")
+
+    raw_files: list[tuple[str, bytes]] = []
+    cache_entry: dict[str, bytes] = {}
+    for upload in files:
+        filename = upload.filename or "contract.pdf"
+        data = await upload.read()
+        validate_pdf_upload(data, filename, max_mb=settings.max_pdf_size_mb)
+        try:
+            with pymupdf.open(stream=data, filetype="pdf") as pdf:
+                page_count = pdf.page_count
+        except Exception as exc:
+            raise HTTPException(status_code=422, detail=f"Corrupt PDF '{filename}': {exc}") from exc
+        enforce_page_limit(page_count, filename, max_pages=settings.max_pdf_pages)
+        raw_files.append((filename, data))
+        cache_entry[filename] = data
+
+    resolved_deal_id = deal_id.strip() or f"deal-{uuid.uuid4().hex[:8]}"
+    thread_id = f"{resolved_deal_id}-{uuid.uuid4().hex[:6]}"
+    _store_pdf_cache(thread_id, cache_entry, deal_id=resolved_deal_id)
+    config = {"configurable": {"thread_id": thread_id}}
+
+    def _event_gen():
+        t0 = time.perf_counter()
+        yield _sse_frame(
+            {
+                "stage": "parsing",
+                "label": f"Parsing {len(raw_files)} PDF(s) & running Gemini extraction...",
+                "pct": 28,
+            }
+        )
+        try:
+            final_state: dict[str, Any] = {}
+            stage_map = {
+                "parse_docs": ("extracting", "Parsed PDFs — extracting billing terms with Gemini...", 52),
+                "extract_terms": ("validating_math", "Running deterministic math, date & conflict checks...", 78),
+                "re_extract_pro": ("retrying", "Re-extracting with Pro model to resolve math discrepancy...", 84),
+                "validate_deterministic": ("grounding", "Finalizing clause evidence & HITL review state...", 90),
+            }
+            for event in _workflow.stream(
+                {"deal_id": resolved_deal_id, "raw_files": raw_files},
+                config=config,
+                stream_mode="updates",
+            ):
+                if not isinstance(event, dict):
+                    continue
+                for node_name, update in event.items():
+                    if isinstance(update, dict):
+                        final_state.update(update)
+                    if node_name in stage_map:
+                        stg, lbl, pct = stage_map[node_name]
+                        yield _sse_frame(
+                            {
+                                "stage": stg,
+                                "label": lbl,
+                                "pct": pct,
+                                "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
+                            }
+                        )
+
+            extracted_docs = final_state.get("extracted_docs", [])
+            validation = final_state["validation"]
+
+            persist_audit_log_async(
+                deal_id=resolved_deal_id,
+                action="ANALYZE",
+                actor="contractiq-engine",
+                note=f"Analyzed {len(raw_files)} uploaded PDF(s) via SSE pipeline.",
+            )
+            persist_deal_snapshot_async(
+                deal_id=resolved_deal_id,
+                documents=extracted_docs,
+                risk_score=validation.risk_score,
+                status="NEEDS_REVIEW",
+            )
+            from app.api.deals import _DEAL_STORE
+
+            _DEAL_STORE[resolved_deal_id] = {
+                "deal_id": resolved_deal_id,
+                "documents": extracted_docs,
+                "validation": validation,
+                "status": "NEEDS_REVIEW",
+                "billing_config": final_state.get("billing_config"),
+            }
+            if final_state.get("parsed_docs"):
+                pdocs = final_state["parsed_docs"]
+
+                def _bg_idx() -> None:
+                    try:
+                        get_clause_store().index_parsed_documents(
+                            deal_id=resolved_deal_id,
+                            parsed_docs=pdocs,
+                            extracted_docs=extracted_docs,
+                            sync_remote=True,
+                        )
+                    except Exception as exc:
+                        logger.warning("Background SSE RAG indexing failed for %s: %s", resolved_deal_id, exc)
+
+                threading.Thread(target=_bg_idx, daemon=True, name="rag-index-sse").start()
+
+            response_obj = DealAnalysisResponse(
+                thread_id=thread_id,
+                deal_id=resolved_deal_id,
+                status="NEEDS_REVIEW",
+                retry_count=final_state.get("retry_count", 0),
+                models_used=final_state.get("models_used", []),
+                documents=extracted_docs,
+                validation=validation,
+                billing_config=final_state.get("billing_config"),
+            )
+            yield _sse_frame(
+                {
+                    "stage": "complete",
+                    "label": "Analysis ready for review.",
+                    "pct": 100,
+                    "elapsed_ms": round((time.perf_counter() - t0) * 1000, 1),
+                    "result": response_obj.model_dump(mode="json"),
+                }
+            )
+        except Exception as exc:
+            logger.warning("SSE analysis failed for %s: %s", resolved_deal_id, exc)
+            yield _sse_frame(
+                {
+                    "stage": "error",
+                    "message": f"Analysis pipeline failed: {exc}",
+                }
+            )
+
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 

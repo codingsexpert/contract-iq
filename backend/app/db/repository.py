@@ -123,3 +123,145 @@ def persist_audit_log_async(**kwargs: Any) -> None:
 def persist_billing_config_async(config_dump: dict[str, Any]) -> None:
     """Fire-and-forget billing config upsert off the request hot path."""
     _BG_POOL.submit(persist_billing_config, config_dump)
+
+
+def persist_deal_snapshot(
+    deal_id: str,
+    documents: list[Any],
+    risk_score: float,
+    status: str = "NEEDS_REVIEW",
+) -> bool:
+    """Persist uploaded/analyzed contract metadata & extracted terms to Supabase."""
+    cfg = _supabase_headers()
+    if cfg is None or not documents:
+        return False
+    base_url, headers = cfg
+    insert_headers = {**headers, "Prefer": "return=representation"}
+    ok_any = False
+
+    _term_fields = (
+        "vendor_name",
+        "customer_name",
+        "effective_date",
+        "end_date",
+        "term_months",
+        "currency",
+        "billing_cycle",
+        "payment_terms_days",
+        "late_fee_percent",
+        "total_contract_value",
+        "annual_recurring_revenue",
+        "minimum_annual_commitment",
+        "auto_renew",
+        "renewal_notice_days",
+    )
+
+    for doc in documents:
+        try:
+            contract_payload = {
+                "deal_id": deal_id,
+                "filename": doc.source_doc_id,
+                "doc_type": doc.doc_type.value,
+                "precedence_rank": doc.doc_type.precedence_rank,
+                "status": status,
+                "risk_score": round(float(risk_score), 2),
+                "page_count": int(doc.page_count or 1),
+            }
+            resp = httpx.post(
+                f"{base_url}/rest/v1/contracts",
+                headers=insert_headers,
+                json=contract_payload,
+                timeout=5.0,
+            )
+            if resp.status_code not in (200, 201):
+                logger.warning(
+                    "Supabase contracts insert failed (HTTP %s): %s",
+                    resp.status_code,
+                    resp.text[:160],
+                )
+                continue
+            rows = resp.json()
+            if not rows or not rows[0].get("id"):
+                continue
+            contract_id = rows[0]["id"]
+            ok_any = True
+
+            term_rows = []
+            for fname in _term_fields:
+                fld = getattr(doc, fname, None)
+                if fld is None or fld.effective_value is None:
+                    continue
+                val = fld.effective_value
+                serialized = val.value if hasattr(val, "value") else (
+                    val.isoformat() if hasattr(val, "isoformat") else (
+                        float(val) if type(val).__name__ == "Decimal" else val
+                    )
+                )
+                ev = fld.evidence
+                term_rows.append(
+                    {
+                        "contract_id": contract_id,
+                        "deal_id": deal_id,
+                        "field_name": fname,
+                        "value_json": serialized,
+                        "evidence_quote": ev.verbatim_quote[:400] if ev else None,
+                        "page_number": ev.page_number if ev else None,
+                        "bbox_norm": ev.bbox_norm.model_dump() if (ev and ev.bbox_norm) else None,
+                        "confidence": round(float(ev.confidence), 3) if ev else None,
+                        "status": fld.status.value,
+                        "conflict_note": fld.conflict_note,
+                    }
+                )
+            if term_rows:
+                tr = httpx.post(
+                    f"{base_url}/rest/v1/extracted_terms",
+                    headers=headers,
+                    json=term_rows,
+                    timeout=6.0,
+                )
+                if tr.status_code not in (200, 201, 204):
+                    logger.warning(
+                        "Supabase extracted_terms insert failed (HTTP %s): %s",
+                        tr.status_code,
+                        tr.text[:160],
+                    )
+        except Exception as exc:
+            logger.warning("Supabase deal snapshot error for %s: %s", deal_id, exc)
+    return ok_any
+
+
+def persist_deal_snapshot_async(
+    deal_id: str,
+    documents: list[Any],
+    risk_score: float,
+    status: str = "NEEDS_REVIEW",
+) -> None:
+    """Persist contract & term records asynchronously off the request hot path."""
+    _BG_POOL.submit(persist_deal_snapshot, deal_id, documents, risk_score, status)
+
+
+def fetch_audit_logs(deal_id: str, limit: int = 50) -> list[dict[str, Any]]:
+    """Read durable HITL audit trail from Supabase after cold restarts."""
+    cfg = _supabase_headers()
+    if cfg is None:
+        return []
+    base_url, headers = cfg
+    try:
+        resp = httpx.get(
+            f"{base_url}/rest/v1/audit_logs",
+            headers=headers,
+            params={
+                "select": "deal_id,action,actor,field_name,old_value,new_value,note,created_at",
+                "deal_id": f"eq.{deal_id}",
+                "order": "created_at.asc",
+                "limit": str(limit),
+            },
+            timeout=4.0,
+        )
+        if resp.status_code == 200:
+            rows = resp.json()
+            if isinstance(rows, list):
+                return rows
+    except Exception as exc:
+        logger.debug("Supabase audit_logs read skipped: %s", exc)
+    return []

@@ -211,18 +211,18 @@ class GeminiContractExtractor:
         primary_model = self._select_model(parsed_doc, force_pro=force_pro)
         if primary_model == self.pro_model:
             candidate_models = [
-                self.pro_model,
+                "gemini-3.1-pro-preview",
                 "gemini-3-flash-preview",
                 "gemini-3.1-flash-lite",
-                self.flash_model,
                 "gemini-3.5-flash-lite",
+                "gemini-flash-lite-latest",
             ]
         else:
             candidate_models = [
                 "gemini-3.1-flash-lite",
                 "gemini-3-flash-preview",
-                self.flash_model,
                 "gemini-3.5-flash-lite",
+                "gemini-flash-lite-latest",
             ]
         # Deduplicate while preserving order
         candidate_models = list(dict.fromkeys(candidate_models))

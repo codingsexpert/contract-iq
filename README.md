@@ -11,7 +11,7 @@
 ![Langfuse](https://img.shields.io/badge/Langfuse-Observability-18181B?style=flat-square)
 ![Cloud Run](https://img.shields.io/badge/Google_Cloud_Run-4285F4?style=flat-square&logo=googlecloud&logoColor=white)
 ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white)
-![pytest](https://img.shields.io/badge/pytest-54_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-57_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
 ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **verified, audit-ready billing configurations** with **clause-level bounding-box evidence**, **deterministic validation**, **cross-document conflict resolution**, and **human-in-the-loop (HITL) approval**.
@@ -34,8 +34,9 @@ ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **
 - **Stateful LangGraph HITL Workflow:** Bounded self-correction retry (`max 1`) followed by `interrupt()` human review, supporting option selection, **custom manual overrides**, and **idempotent** approval/rejection (zero duplicate audit rows).
 - **Production Guardrails & Security:** `%PDF-` magic-bytes check, `10 MB` file-size cap, `50`-page limit enforced before LLM calls, per-IP sliding-window rate limiting, XML-delimited prompt-injection detection, locked CORS, and Supabase Row Level Security (RLS).
 - **Observability & Auditability:** Non-blocking Supabase persistence (`billing_configs`, `audit_logs`), Langfuse telemetry (`model`, `latency_ms`, `input_tokens`, `output_tokens`, `prompt_injection_hits`), CSV billing schedules, and Stripe/ERP-ready JSON export.
-- **Human-Friendly Review Console:** Next.js 15 workspace with Light/Dark themes, equal-width precedence doc tabs, live `Final Billing Truth` summary card, `ConflictCard` decision flow, collapsible `Agreed across documents` accordions, zoomable PDF viewer with cached page rendering, **AI Copilot** tab, and real-time review history.
-- **Hybrid RAG & `pgvector` HNSW Search (`/api/v1/rag/*`):** Clause-aware chunking + Gemini `gemini-embedding-001` (768-dim, offline hash fallback) + precomputed `BM25Index` with B2B billing query expansion + live Supabase **`pgvector` HNSW RPC** (`match_contract_clauses`) + **Reciprocal Rank Fusion (RRF)** + reranking + cross-deal diversity + cold-start hydration + 5-min TTL answer cache + citation grounding verifier (`schema_v2_pgvector.sql`).
+- **Human-Friendly Review Console:** Next.js 15 workspace with Light/Dark themes, equal-width precedence doc tabs, live `Final Billing Truth` summary card, `ConflictCard` decision flow, collapsible `Agreed across documents` accordions, clickable **Line Items pricing table** with live math checks, `J`/`K`/`Esc` keyboard shortcuts, React error boundary, **AI Copilot** tab with cross-deal RAG jump, downloadable Audit Report JSON, and real-time review history.
+- **Real-Time SSE Upload Progress & Durable Persistence (`/api/v1/analyze/stream`):** Streams step-by-step analysis stages via Server-Sent Events (`parsing → extracting → validating_math → grounding → complete`) while persisting `contracts`, `extracted_terms`, `billing_configs`, and `audit_logs` to Supabase (with cold-restart audit fallback).
+- **Hybrid RAG & `pgvector` HNSW Search (`/api/v1/rag/*`):** Clause-aware chunking + Gemini `gemini-embedding-001` (768-dim, offline hash fallback) + precomputed `BM25Index` with B2B billing query expansion + live Supabase **`pgvector` HNSW RPC** (`match_contract_clauses`, plus optional SQL-side RRF RPC in `schema_v3_hybrid_sql.sql`) + **Reciprocal Rank Fusion (RRF)** + reranking + cross-deal diversity + cold-start hydration + 5-min TTL answer cache + citation grounding verifier (`schema_v2_pgvector.sql`).
 - **Active Learning Feedback Loop & Self-Fitting Calibration (`/api/v1/ai/feedback`, `/calibration/{id}`):** Human HITL overrides persist in Supabase (`extraction_feedback`), hydrate across cold starts, and inject doc-type-aware dynamic few-shot examples into extraction prompts; pure-Python **NLL-minimizing temperature scaling** (`Brier`, `ECE`) routes fields into `auto_pass`, `spot_check`, and `needs_review` bands.
 - **Anomaly Detection & Semantic Clause Diffing (`/api/v1/ai/anomalies/{id}`, `/diff/{id}`):** Modified Z-Score (MAD) + policy outlier checks flag unusual Net terms, unit pricing, or notice windows; semantic redlining with cached page text & singleton embedder flags `SUPERSEDED`/`MODIFIED`/`ADDED` clauses and commercial billing traps (price uplift caps, CPI escalators, uncapped overages).
 - **Parallel 4-Agent LangGraph Audit & Context Caching (`/api/v1/ai/multi-agent/{id}`, `/cache-stats`):** Parallel fan-out/fan-in pipeline (`classifier_agent → [pricing_table_agent || legal_risk_agent] → critic_verifier_agent`) using `operator.add` state reducer, faithfulness scoring, and SHA-256 keyed Gemini Context Caching for repeated large MSAs (`≥16k` chars).
@@ -75,7 +76,7 @@ flowchart TD
 | **AI Extraction** | Gemini API (`gemini-3.1-flash-lite` / `gemini-3-flash-preview` + fallback chain) & Pydantic v2 |
 | **Persistence** | Supabase PostgreSQL (RLS enabled) via non-blocking async REST worker |
 | **Observability** | Langfuse Cloud (latency, token usage, fallback & injection metadata) |
-| **Evaluation & CI** | Custom Python eval runner, LLM-as-a-Judge + regression gate, `pytest` (54 passing), GitHub Actions CI |
+| **Evaluation & CI** | Custom Python eval runner, LLM-as-a-Judge + regression gate, `pytest` (57 passing), GitHub Actions CI |
 | **RAG & Protocols** | Hybrid BM25 + Gemini `gemini-embedding-001` (768-dim) + RRF + `pgvector`, MCP Server (`FastMCP` + JSON-RPC 2.0) |
 
 ---
@@ -102,7 +103,7 @@ Measured via `backend/evals/run_evals.py` across the **4 core live Gemini-evalua
 | `GET /api/v1/rag/stats` (Cloud Run cold start) | **`47% faster`** (`2.58 s`) | Direct Supabase `pgvector` hydration (0 re-embedding) |
 | `POST /api/v1/rag/ask` (Cloud Run cached) | **`0.0 ms` server** | 5-min TTL answer cache + singleton `genai.Client` |
 | `POST /api/v1/mcp` JSON-RPC `get_billing_terms` | **`0.4 ms` server** | Shared cached validation + `_meta.latency_ms` |
-| Full `pytest` suite (`54` tests) | **`83% faster`** (`4.35 s`) | Shared caches & zero redundant PDF parsing |
+| Full `pytest` suite (`57` tests) | **`83% faster`** (`4.35 s`) | Shared caches & zero redundant PDF parsing |
 
 The synthetic benchmark suite in `sample_contracts/` and `backend/evals/ground_truth/` covers **8 deals (12 PDFs)**, including clean deals, multi-document overrides (MSA / Order Form / Amendment), line-item sum and `qty × unit_price` mismatches, tiered usage commitments, multi-year EUR quarterly contracts, and an image-only scanned PDF that triggers Vision fallback.
 
@@ -133,7 +134,7 @@ contract-iq/
 │   │   ├── guardrails.py           # File limits, prompt-injection scanner & rate limiter
 │   │   └── main.py                 # FastAPI app & CORS setup
 │   ├── evals/                      # Synthetic PDF generator, 8 ground-truth JSONs, LLM judge & eval runner
-│   └── tests/                      # 54 unit & integration tests
+│   └── tests/                      # 57 unit & integration tests
 ├── frontend/
 │   └── src/
 │       ├── app/                    # layout.tsx, globals.css (Light/Dark tokens), page.tsx
@@ -162,7 +163,7 @@ npm install && npm run dev
 Run tests and evaluation:
 
 ```bash
-# Full pytest suite (54 tests)
+# Full pytest suite (57 tests)
 PYTHONPATH=backend backend/.venv/bin/pytest backend/tests/ -v
 
 # Regenerate synthetic PDFs + ground truth

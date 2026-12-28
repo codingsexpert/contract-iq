@@ -18,7 +18,11 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from app.ai.feedback import get_feedback_store
-from app.db.repository import persist_audit_log_async, persist_billing_config_async
+from app.db.repository import (
+    fetch_audit_logs,
+    persist_audit_log_async,
+    persist_billing_config_async,
+)
 from app.parser.pdf_parser import find_quote_evidence, parse_pdf_bytes, render_page_to_png_bytes
 from app.schemas.contract import (
     BillingCycle,
@@ -580,5 +584,9 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
 
 @router.get("/deals/{deal_id}/audit", response_model=list[AuditEntry])
 async def get_deal_audit(deal_id: str) -> list[AuditEntry]:
-    """Return immutable HITL audit entries for a deal."""
-    return [AuditEntry(**row) for row in _AUDIT_STORE.get(deal_id, [])]
+    """Return immutable HITL audit entries for a deal (in-memory or durable Supabase fallback)."""
+    rows = _AUDIT_STORE.get(deal_id)
+    if rows:
+        return [AuditEntry(**row) for row in rows]
+    remote_rows = fetch_audit_logs(deal_id)
+    return [AuditEntry(**row) for row in remote_rows]

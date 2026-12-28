@@ -58,6 +58,7 @@ class ClauseStore:
         self._bm25_index: Optional[BM25Index] = None
         self._samples_indexed = False
         self._pgvector_available: Optional[bool] = None
+        self._hybrid_sql_available: Optional[bool] = None
 
     def _rebuild_bm25_locked(self) -> None:
         if not self._chunks:
@@ -184,6 +185,48 @@ class ClauseStore:
         except Exception as exc:
             logger.debug("pgvector existing IDs lookup skipped: %s", exc)
         return set()
+
+    def _query_hybrid_sql_rpc(
+        self,
+        query_text: str,
+        query_vec: list[float],
+        match_count: int,
+        deal_id: Optional[str] = None,
+    ) -> dict[str, float]:
+        """Try server-side Postgres Hybrid RRF RPC (schema_v3_hybrid_sql.sql); fallback silently if absent."""
+        if (
+            self._hybrid_sql_available is False
+            or not self._use_live
+            or not query_vec
+            or not self._probe_pgvector()
+        ):
+            return {}
+        cfg = self._supabase_cfg()
+        if cfg is None:
+            return {}
+        base_url, headers = cfg
+        try:
+            resp = httpx.post(
+                f"{base_url}/rest/v1/rpc/match_contract_clauses_hybrid",
+                headers=headers,
+                json={
+                    "query_text": query_text,
+                    "query_embedding": query_vec,
+                    "match_count": max(1, min(match_count, 50)),
+                    "filter_deal_id": deal_id,
+                },
+                timeout=4.0,
+            )
+            if resp.status_code == 404:
+                self._hybrid_sql_available = False
+                return {}
+            if resp.status_code != 200:
+                return {}
+            self._hybrid_sql_available = True
+            return {row["id"]: float(row["similarity"]) for row in resp.json()}
+        except Exception as exc:
+            logger.debug("Hybrid SQL RPC skipped: %s", exc)
+            return {}
 
     def _query_pgvector_rpc(
         self,
@@ -432,14 +475,24 @@ class ClauseStore:
         q_vecs, q_backend = self._embedder.embed_texts([query], force_backend=dominant_backend)
         query_vec = q_vecs[0] if q_vecs else []
 
-        # True Supabase pgvector HNSW similarity when live Gemini vectors are active
+        # True server-side Postgres Hybrid RRF RPC (v3) -> HNSW RPC (v2) -> in-memory cosine
         rpc_scores: dict[str, float] = {}
+        used_hybrid_sql = False
         if self._pgvector_available and not q_backend.startswith("local-hash"):
-            rpc_scores = self._query_pgvector_rpc(
+            rpc_scores = self._query_hybrid_sql_rpc(
+                query_text=query,
                 query_vec=query_vec,
                 match_count=max(top_k * 4, 20),
                 deal_id=deal_id,
             )
+            if rpc_scores:
+                used_hybrid_sql = True
+            else:
+                rpc_scores = self._query_pgvector_rpc(
+                    query_vec=query_vec,
+                    match_count=max(top_k * 4, 20),
+                    deal_id=deal_id,
+                )
 
         with self._lock:
             vectors = [
@@ -458,8 +511,14 @@ class ClauseStore:
             vector_score_overrides=rpc_scores or None,
         )
         deals_searched = len({c.deal_id for c in chunks})
-        mode = "pgvector-hnsw+bm25+rrf+rerank" if rpc_scores else (
-            "pgvector+bm25+rrf+rerank" if self._pgvector_available else "bm25+vector+rrf+rerank"
+        mode = (
+            "pgvector-hybrid-sql+rrf+rerank"
+            if used_hybrid_sql
+            else (
+                "pgvector-hnsw+bm25+rrf+rerank"
+                if rpc_scores
+                else ("pgvector+bm25+rrf+rerank" if self._pgvector_available else "bm25+vector+rrf+rerank")
+            )
         )
         return hits, mode, q_backend, deals_searched, len(chunks)
 

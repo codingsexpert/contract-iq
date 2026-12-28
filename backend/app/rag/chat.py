@@ -123,8 +123,8 @@ def answer_contract_question(
                 [
                     "gemini-3.1-flash-lite",
                     "gemini-3-flash-preview",
-                    settings.gemini_model_flash,
                     "gemini-3.5-flash-lite",
+                    "gemini-flash-lite-latest",
                 ]
             )
         )
