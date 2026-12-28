@@ -5,10 +5,11 @@ import {
   FileIcon,
   HistoryIcon,
   ReceiptIcon,
+  SettingsIcon,
   SparklesIcon,
 } from "./icons";
 
-export type PanelTab = "terms" | "billing" | "stripe" | "audit" | "ai";
+export type PanelTab = "terms" | "billing" | "stripe" | "audit" | "ai" | "finance";
 
 interface SidebarProps {
   activeTab: PanelTab;
@@ -18,6 +19,7 @@ interface SidebarProps {
 const navItems: { label: string; tab: PanelTab; Icon: typeof FileIcon }[] = [
   { label: "Contracts", tab: "terms", Icon: FileIcon },
   { label: "Billing Plans", tab: "billing", Icon: ReceiptIcon },
+  { label: "Finance & Ops", tab: "finance", Icon: SettingsIcon },
   { label: "Exports", tab: "stripe", Icon: DownloadIcon },
   { label: "AI Copilot", tab: "ai", Icon: SparklesIcon },
   { label: "History", tab: "audit", Icon: HistoryIcon },

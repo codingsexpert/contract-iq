@@ -32,6 +32,8 @@ from app.schemas.contract import (
     LineItem,
 )
 from app.schemas.validation import BillingConfig, DealAnalysisResponse, ValidationReport
+from app.security.audit_ledger import stamp_audit_entry
+from app.storage.local_store import get_local_store
 from app.validators.engine import generate_billing_config, validate_and_reconcile_deal
 
 router = APIRouter(prefix="/api/v1", tags=["deals"])
@@ -69,6 +71,9 @@ class AuditEntry(BaseModel):
     new_value: Optional[Any] = None
     note: Optional[str] = None
     created_at: str
+    seq: Optional[int] = None
+    prev_hash: Optional[str] = None
+    row_hash: Optional[str] = None
 
 
 _SAMPLE_CATALOG: list[SampleDealMeta] = [
@@ -147,18 +152,23 @@ def _record_audit(
     new_value: Any = None,
     note: Optional[str] = None,
 ) -> None:
-    _AUDIT_STORE.setdefault(deal_id, []).append(
-        {
-            "deal_id": deal_id,
-            "action": action,
-            "actor": actor,
-            "field_name": field_name,
-            "old_value": old_value,
-            "new_value": new_value,
-            "note": note,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-    )
+    raw = {
+        "deal_id": deal_id,
+        "action": action,
+        "actor": actor,
+        "field_name": field_name,
+        "old_value": old_value,
+        "new_value": new_value,
+        "note": note,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+    }
+    history = _AUDIT_STORE.setdefault(deal_id, [])
+    stamped = stamp_audit_entry(raw, history)
+    history.append(stamped)
+    try:
+        get_local_store().save_audit_entry(stamped)
+    except Exception:
+        pass
     persist_audit_log_async(
         deal_id=deal_id,
         action=action,
@@ -436,6 +446,10 @@ async def load_sample_deal(deal_id: str) -> DealAnalysisResponse:
         "billing_config": None,
     }
     _AUDIT_STORE[deal_id] = []
+    try:
+        get_local_store().clear_audit_deal(deal_id)
+    except Exception:
+        pass
     _record_audit(
         deal_id=deal_id,
         action="ANALYZE",
@@ -584,9 +598,12 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
 
 @router.get("/deals/{deal_id}/audit", response_model=list[AuditEntry])
 async def get_deal_audit(deal_id: str) -> list[AuditEntry]:
-    """Return immutable HITL audit entries for a deal (in-memory or durable Supabase fallback)."""
+    """Return immutable hash-chained HITL audit entries (memory -> SQLite -> Supabase fallback)."""
     rows = _AUDIT_STORE.get(deal_id)
     if rows:
         return [AuditEntry(**row) for row in rows]
+    local_rows = get_local_store().load_audit_entries(deal_id)
+    if local_rows:
+        return [AuditEntry(**row) for row in local_rows]
     remote_rows = fetch_audit_logs(deal_id)
     return [AuditEntry(**row) for row in remote_rows]

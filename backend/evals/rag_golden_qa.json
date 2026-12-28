@@ -1,0 +1,122 @@
+[
+  {
+    "id": "q01",
+    "question": "What are Globex payment terms after the Order Form override?",
+    "expected_deal_ids": ["globex_conflict"],
+    "expected_keywords": ["net 60", "globex"]
+  },
+  {
+    "id": "q02",
+    "question": "What is the revised Total Contract Value in the Globex amendment?",
+    "expected_deal_ids": ["globex_conflict"],
+    "expected_keywords": ["71,250", "71250"]
+  },
+  {
+    "id": "q03",
+    "question": "How many seats did Globex expand to in Amendment No. 1?",
+    "expected_deal_ids": ["globex_conflict"],
+    "expected_keywords": ["75", "950"]
+  },
+  {
+    "id": "q04",
+    "question": "What is Acme Logistics annual recurring revenue and payment terms?",
+    "expected_deal_ids": ["acme_clean"],
+    "expected_keywords": ["48,000", "48000", "net 30"]
+  },
+  {
+    "id": "q05",
+    "question": "What late fee percentage does CloudPulse charge Acme?",
+    "expected_deal_ids": ["acme_clean"],
+    "expected_keywords": ["1.5%"]
+  },
+  {
+    "id": "q06",
+    "question": "What is Acme's auto-renewal notice window?",
+    "expected_deal_ids": ["acme_clean"],
+    "expected_keywords": ["60", "notice"]
+  },
+  {
+    "id": "q07",
+    "question": "Which contract contains a Premium Support SLA line item?",
+    "expected_deal_ids": ["initech_math_mismatch"],
+    "expected_keywords": ["initech", "12,000"]
+  },
+  {
+    "id": "q08",
+    "question": "Does Initech Solutions auto-renew?",
+    "expected_deal_ids": ["initech_math_mismatch"],
+    "expected_keywords": ["auto-renew", "no"]
+  },
+  {
+    "id": "q09",
+    "question": "What are Initech's stated Total Contract Value and Net payment terms?",
+    "expected_deal_ids": ["initech_math_mismatch"],
+    "expected_keywords": ["58,000", "net 45"]
+  },
+  {
+    "id": "q10",
+    "question": "Which customer has a minimum annual commitment of $24,000?",
+    "expected_deal_ids": ["soylent_usage_tiers"],
+    "expected_keywords": ["soylent", "24,000"]
+  },
+  {
+    "id": "q11",
+    "question": "What is Soylent Digital's billing cycle and renewal notice?",
+    "expected_deal_ids": ["soylent_usage_tiers"],
+    "expected_keywords": ["arrears", "45"]
+  },
+  {
+    "id": "q12",
+    "question": "Which contract is denominated in EUR with quarterly billing?",
+    "expected_deal_ids": ["meridian_eur_quarterly"],
+    "expected_keywords": ["meridian", "eur", "quarterly"]
+  },
+  {
+    "id": "q13",
+    "question": "What is the vendor name for the Meridian BioLabs deal?",
+    "expected_deal_ids": ["meridian_eur_quarterly"],
+    "expected_keywords": ["eurocloud", "meridian"]
+  },
+  {
+    "id": "q14",
+    "question": "Which deal has a 24-month subscription term?",
+    "expected_deal_ids": ["meridian_eur_quarterly"],
+    "expected_keywords": ["24", "meridian"]
+  },
+  {
+    "id": "q15",
+    "question": "What are Nexus FinTech's payment terms and renewal notice conflict?",
+    "expected_deal_ids": ["nexus_conflict"],
+    "expected_keywords": ["nexus", "15", "90"]
+  },
+  {
+    "id": "q16",
+    "question": "Who is the vendor on the Nexus FinTech agreement?",
+    "expected_deal_ids": ["nexus_conflict"],
+    "expected_keywords": ["orbitai", "nexus"]
+  },
+  {
+    "id": "q17",
+    "question": "Which order form belongs to Zenith Logistics and PulseOps?",
+    "expected_deal_ids": ["zenith_qty_error"],
+    "expected_keywords": ["zenith", "pulseops"]
+  },
+  {
+    "id": "q18",
+    "question": "What is the stated contract total on Zenith's order form?",
+    "expected_deal_ids": ["zenith_qty_error"],
+    "expected_keywords": ["22,000", "zenith"]
+  },
+  {
+    "id": "q19",
+    "question": "Which customer pays DataForge Systems monthly interest on late invoices?",
+    "expected_deal_ids": ["globex_conflict"],
+    "expected_keywords": ["1.0%", "dataforge"]
+  },
+  {
+    "id": "q20",
+    "question": "Which vendor provides API Connector Add-on seats?",
+    "expected_deal_ids": ["initech_math_mismatch"],
+    "expected_keywords": ["api connector", "novabilling"]
+  }
+]

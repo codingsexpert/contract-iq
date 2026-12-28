@@ -44,3 +44,6 @@ uploads/
 # Deployment metadata
 .vercel/
 frontend/.gitignore
+
+# Local durable SQLite / object store
+backend/.local_data/

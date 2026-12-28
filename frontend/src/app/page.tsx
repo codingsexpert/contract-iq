@@ -9,6 +9,7 @@ import ConflictCard, { type UiConflict } from "@/components/ConflictCard";
 import VerifiedTerms, { type VerifiedTermItem } from "@/components/VerifiedTerms";
 import LineItemsCard, { type UiLineItem } from "@/components/LineItemsCard";
 import AiCopilotPanel from "@/components/AiCopilotPanel";
+import FinanceToolsPanel from "@/components/FinanceToolsPanel";
 import { CheckIcon, AlertIcon } from "@/components/icons";
 import type {
   AuditEntry,
@@ -134,6 +135,7 @@ export default function Page() {
   const [approvedSnapshot, setApprovedSnapshot] = useState<string | null>(null);
   const [insightsVersion, setInsightsVersion] = useState(0);
   const [uploadStage, setUploadStage] = useState<{ label: string; pct: number } | null>(null);
+  const [chainStatus, setChainStatus] = useState<{ valid: boolean; head_hash: string; entries_checked: number } | null>(null);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -691,6 +693,7 @@ export default function Page() {
                   [
                     ["terms", "Terms"],
                     ["billing", "Billing Plan"],
+                    ["finance", "Finance & Ops"],
                     ["stripe", "Export JSON"],
                     ["ai", "AI Copilot"],
                     ["audit", `History (${auditLogs.length})`],
@@ -989,6 +992,15 @@ export default function Page() {
                 </section>
               )}
 
+              {activeTab === "finance" && (
+                <FinanceToolsPanel
+                  apiUrl={API_URL}
+                  dealId={deal.deal_id}
+                  currency={dealCurrency}
+                  onNotify={notify}
+                />
+              )}
+
               {activeTab === "ai" && (
                 <AiCopilotPanel
                   apiUrl={API_URL}
@@ -1019,30 +1031,63 @@ export default function Page() {
                       <p className="sectionLabel">Immutable audit trail</p>
                       <h2>Review history</h2>
                     </div>
-                    <button
-                      className="ghostBtn small"
-                      onClick={() => {
-                        const packet = {
-                          deal_id: deal.deal_id,
-                          status: deal.status,
-                          exported_at: new Date().toISOString(),
-                          resolved_terms: deal.validation.resolved_terms,
-                          conflicts: deal.validation.conflicts,
-                          validation_issues: deal.validation.issues,
-                          billing_config: deal.billing_config,
-                          audit_trail: auditLogs,
-                        };
-                        downloadFile(
-                          `${deal.deal_id}-audit-report.json`,
-                          JSON.stringify(packet, null, 2),
-                          "application/json"
-                        );
-                        notify("Downloaded audit report JSON.");
-                      }}
-                    >
-                      Download Audit Report
-                    </button>
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                      <button
+                        className="ghostBtn small"
+                        onClick={async () => {
+                          try {
+                            const r = await fetch(`${API_URL}/api/v1/deals/${encodeURIComponent(deal.deal_id)}/audit/verify`);
+                            if (r.ok) {
+                              const v = await r.json();
+                              setChainStatus(v);
+                              notify(v.valid ? "Audit SHA-256 hash chain verified!" : "Tampering detected!");
+                            }
+                          } catch {
+                            notify("Could not verify chain.");
+                          }
+                        }}
+                      >
+                        Verify Chain
+                      </button>
+                      <button
+                        className="ghostBtn small"
+                        onClick={() => {
+                          const packet = {
+                            deal_id: deal.deal_id,
+                            status: deal.status,
+                            exported_at: new Date().toISOString(),
+                            resolved_terms: deal.validation.resolved_terms,
+                            conflicts: deal.validation.conflicts,
+                            validation_issues: deal.validation.issues,
+                            billing_config: deal.billing_config,
+                            audit_chain: chainStatus,
+                            audit_trail: auditLogs,
+                          };
+                          downloadFile(
+                            `${deal.deal_id}-audit-report.json`,
+                            JSON.stringify(packet, null, 2),
+                            "application/json"
+                          );
+                          notify("Downloaded audit report JSON.");
+                        }}
+                      >
+                        Download Audit Report
+                      </button>
+                    </div>
                   </div>
+                  {chainStatus && (
+                    <div
+                      className={chainStatus.valid ? "bannerAlert info" : "bannerAlert danger"}
+                      style={{ margin: "0 0 10px" }}
+                    >
+                      {chainStatus.valid ? <CheckIcon size={14} /> : <AlertIcon size={14} />}
+                      <span>
+                        <strong>{chainStatus.valid ? "SHA-256 Chain Verified" : "Chain Broken"}</strong>{" "}
+                        · {chainStatus.entries_checked} entries · head{" "}
+                        <code>{chainStatus.head_hash.slice(0, 16)}…</code>
+                      </span>
+                    </div>
+                  )}
                   {auditLogs.length === 0 ? (
                     <p className="cardNote">No audit entries yet.</p>
                   ) : (

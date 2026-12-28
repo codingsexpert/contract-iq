@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     langfuse_secret_key: str = ""
     langfuse_base_url: str = "https://us.cloud.langfuse.com"
 
+    # Optional Integrations & Future AWS Migration
+    stripe_secret_key: str = ""
+    aws_region: str = ""
+    s3_bucket: str = ""
+
     # Parser routing & guardrail thresholds
     min_chars_before_vision_fallback: int = 50
     max_empty_table_cell_ratio: float = 0.60
