@@ -53,7 +53,7 @@ const GROUPS: Record<string, VerifiedTermItem["group"]> = {
   renewal_notice_days: "Renewal",
 };
 
-function fmtValue(field: string, raw: unknown): string {
+function fmtValue(field: string, raw: unknown, currency = "USD"): string {
   if (raw === null || raw === undefined || raw === "") return "—";
   if (field === "effective_date" || field === "end_date") {
     const d = new Date(`${String(raw)}T00:00:00`);
@@ -76,7 +76,17 @@ function fmtValue(field: string, raw: unknown): string {
     field === "minimum_annual_commitment"
   ) {
     const n = Number(raw);
-    return Number.isNaN(n) ? String(raw) : `$${n.toLocaleString()}`;
+    if (Number.isNaN(n)) return String(raw);
+    const code = (currency || "USD").toUpperCase();
+    try {
+      return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: code,
+        maximumFractionDigits: n % 1 === 0 ? 0 : 2,
+      }).format(n);
+    } catch {
+      return `${code} ${n.toLocaleString()}`;
+    }
   }
   if (field === "billing_cycle") {
     return String(raw)
@@ -121,6 +131,7 @@ export default function Page() {
   const [email, setEmail] = useState("mukesh@finance.com");
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
   const [approvedSnapshot, setApprovedSnapshot] = useState<string | null>(null);
+  const [insightsVersion, setInsightsVersion] = useState(0);
 
   const notify = useCallback((msg: string) => {
     setToast(msg);
@@ -243,6 +254,8 @@ export default function Page() {
     }
   }
 
+  const dealCurrency = String(deal?.validation.resolved_terms.currency ?? "USD");
+
   const uiConflicts: UiConflict[] = useMemo(() => {
     if (!deal) return [];
     return deal.validation.conflicts.map((c) => ({
@@ -253,14 +266,14 @@ export default function Page() {
       options: [
         {
           id: "low",
-          value: fmtValue(c.field_name, c.lower_value),
+          value: fmtValue(c.field_name, c.lower_value, dealCurrency),
           detail: c.lower_doc_id,
           source: `${c.lower_doc_type.replace("_", " ")} · p.${c.lower_page ?? 1}`,
           rawValue: c.lower_value,
         },
         {
           id: "high",
-          value: fmtValue(c.field_name, c.higher_value),
+          value: fmtValue(c.field_name, c.higher_value, dealCurrency),
           detail: c.higher_doc_id,
           source: `${c.higher_doc_type.replace("_", " ")} · p.${c.higher_page ?? 1}`,
           rawValue: c.higher_value,
@@ -268,7 +281,7 @@ export default function Page() {
         },
       ],
     }));
-  }, [deal]);
+  }, [deal, dealCurrency]);
 
   const conflictFieldSet = useMemo(() => new Set(uiConflicts.map((c) => c.fieldName)), [uiConflicts]);
 
@@ -283,7 +296,7 @@ export default function Page() {
           seen.set(key, {
             key,
             label,
-            value: fmtValue(key, fld.value),
+            value: fmtValue(key, fld.value, dealCurrency),
             source: `${doc.doc_type.replace("_", " ")} · p.${fld.evidence?.page_number ?? 1}`,
             group: GROUPS[key],
             evidence: fld.evidence,
@@ -298,7 +311,7 @@ export default function Page() {
         item.label.toLowerCase().includes(q) ||
         item.value.toLowerCase().includes(q)
     );
-  }, [deal, conflictFieldSet, searchQuery]);
+  }, [deal, dealCurrency, conflictFieldSet, searchQuery]);
 
   const resolvedCount = uiConflicts.filter((c) => resolved[c.id]).length;
   const allResolved = resolvedCount === uiConflicts.length;
@@ -324,7 +337,8 @@ export default function Page() {
         label: "Total Contract Value",
         value: fmtValue(
           "total_contract_value",
-          base.total_contract_value ?? base.annual_recurring_revenue ?? base.minimum_annual_commitment
+          base.total_contract_value ?? base.annual_recurring_revenue ?? base.minimum_annual_commitment,
+          String(base.currency ?? dealCurrency)
         ),
         pending: isPending("total_contract_value"),
       },
@@ -438,6 +452,7 @@ export default function Page() {
       if (!resp.ok) throw new Error(`Decision failed (${resp.status})`);
       const updated: DealAnalysisResponse = await resp.json();
       setDeal(updated);
+      setInsightsVersion((v) => v + 1);
       if (action === "APPROVE") {
         setApprovedSnapshot(currentSnapshot);
         notify("Billing plan generated!");
@@ -826,7 +841,7 @@ export default function Page() {
                 <AiCopilotPanel
                   apiUrl={API_URL}
                   dealId={deal.deal_id}
-                  isSampleDeal={isSampleDeal}
+                  insightsVersion={insightsVersion}
                   activeDealDocs={deal.documents.map((d) => d.source_doc_id)}
                   onJumpToCitation={(ev, label) => {
                     setActiveDoc(ev.source_doc_id);

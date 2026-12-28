@@ -365,8 +365,8 @@ class GeminiContractExtractor:
                             "context_cache_status": cache_status,
                         },
                     )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.debug("Langfuse event logging skipped: %s", exc)
 
         doc_type = parsed.doc_type
         field_specs = [
@@ -410,6 +410,7 @@ class GeminiContractExtractor:
                     verbatim_quote=item.verbatim_quote,
                     doc_type=doc_type,
                     confidence=item.confidence,
+                    pdf_bytes=pdf_bytes,
                 )
             line_items.append(
                 LineItem(

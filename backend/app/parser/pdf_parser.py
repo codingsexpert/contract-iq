@@ -8,10 +8,13 @@ so LLMs never have to guess pixel coordinates.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Optional
 
 import pymupdf as fitz  # PyMuPDF
+
+logger = logging.getLogger(__name__)
 
 from app.config import get_settings
 from app.schemas.contract import (
@@ -171,9 +174,9 @@ def parse_pdf_bytes(
                             markdown=_table_to_markdown(headers, data_rows),
                         )
                     )
-            except Exception:
+            except Exception as exc:
                 # Never crash document ingestion if table heuristics fail on a weird page.
-                pass
+                logger.debug("Table extraction skipped on %s p.%s: %s", filename, page_num, exc)
 
             reasons = _evaluate_vision_fallback(
                 raw_text=raw_text,
@@ -274,8 +277,8 @@ def find_quote_evidence(
                             verbatim_quote=verbatim_quote.strip(),
                             confidence=confidence,
                         )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("PyMuPDF phrase search failed for %s: %s", parsed_doc.filename, exc)
 
     for page in parsed_doc.pages:
         for block in page.blocks:

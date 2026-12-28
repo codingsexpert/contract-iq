@@ -15,7 +15,7 @@ settings = get_settings()
 
 app = FastAPI(
     title=f"{settings.app_name} API",
-    version="0.3.0",
+    version="1.0.0",
     description="AI-Powered Contract-to-Billing Intelligence Platform",
 )
 
@@ -41,5 +41,5 @@ async def health_check() -> dict[str, str]:
         "status": "ok",
         "service": settings.app_name,
         "env": settings.app_env,
-        "version": "0.3.0",
+        "version": "1.0.0",
     }

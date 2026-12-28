@@ -26,6 +26,7 @@ _INJECTION_PATTERNS = [
 ]
 
 # In-memory sliding window store keyed by (scope, client_ip)
+_MAX_RATE_BUCKETS = 2000
 _RATE_BUCKETS: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 
 
@@ -79,6 +80,18 @@ def enforce_rate_limit(
         request.client.host if request.client else "unknown"
     )
     now = time.monotonic()
+    # Periodically evict stale/empty IP buckets so memory stays strictly bounded.
+    if len(_RATE_BUCKETS) >= _MAX_RATE_BUCKETS:
+        stale_keys = [
+            k for k, dq in _RATE_BUCKETS.items()
+            if not dq or (now - dq[-1]) > window_seconds
+        ]
+        for k in stale_keys:
+            _RATE_BUCKETS.pop(k, None)
+        while len(_RATE_BUCKETS) >= _MAX_RATE_BUCKETS:
+            oldest_key = next(iter(_RATE_BUCKETS))
+            _RATE_BUCKETS.pop(oldest_key, None)
+
     bucket = _RATE_BUCKETS[(scope, client_ip)]
 
     while bucket and (now - bucket[0]) > window_seconds:

@@ -10,9 +10,11 @@ import json
 import time
 from typing import Any, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from app.config import get_settings
+from app.guardrails import enforce_rate_limit
 from app.mcp_tools import MCP_TOOL_REGISTRY, dispatch_mcp_tool
 
 router = APIRouter(prefix="/api/v1/mcp", tags=["mcp"])
@@ -32,8 +34,10 @@ async def list_mcp_tools() -> dict[str, Any]:
 
 
 @router.post("")
-async def mcp_jsonrpc(req: JsonRpcRequest) -> dict[str, Any]:
+async def mcp_jsonrpc(request: Request, req: JsonRpcRequest) -> dict[str, Any]:
     """Handle MCP JSON-RPC 2.0 methods (`initialize`, `tools/list`, `tools/call`)."""
+    settings = get_settings()
+    enforce_rate_limit(request, "mcp", max_requests=settings.mcp_rate_limit_per_min)
     if req.method == "initialize":
         return {
             "jsonrpc": "2.0",
@@ -54,6 +58,8 @@ async def mcp_jsonrpc(req: JsonRpcRequest) -> dict[str, Any]:
         params = req.params or {}
         name = str(params.get("name", ""))
         arguments = params.get("arguments") or {}
+        if name == "ask_contracts":
+            enforce_rate_limit(request, "rag_ask", max_requests=settings.rag_rate_limit_per_min)
         try:
             t0 = time.perf_counter()
             output = dispatch_mcp_tool(name, arguments)

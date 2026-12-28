@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 import uuid
@@ -23,30 +24,44 @@ from app.parser.pdf_parser import render_page_to_png_bytes
 from app.rag.store import get_clause_store
 from app.schemas.validation import DealAnalysisResponse
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
 
-# Shared in-memory graph + bounded PDF cache (prevents unbounded RAM growth on Cloud Run).
+# Shared in-memory graph + bounded PDF/deal caches (prevents unbounded RAM growth on Cloud Run).
 _workflow = build_contract_workflow()
 _MAX_CACHED_THREADS = 25
 _CACHE_TTL_SECONDS = 3600
 _UPLOADED_PDF_CACHE: OrderedDict[str, tuple[float, dict[str, bytes]]] = OrderedDict()
+_THREAD_TO_DEAL_ID: dict[str, str] = {}
 _THREAD_DECISIONS: dict[str, tuple[str, dict[str, Any], DealAnalysisResponse]] = {}
+
+
+def _evict_thread(thread_id: str) -> None:
+    _UPLOADED_PDF_CACHE.pop(thread_id, None)
+    _THREAD_DECISIONS.pop(thread_id, None)
+    deal_id = _THREAD_TO_DEAL_ID.pop(thread_id, None)
+    if deal_id:
+        from app.api.deals import _DEAL_STORE, _SAMPLE_CATALOG
+
+        if all(m.deal_id != deal_id for m in _SAMPLE_CATALOG):
+            _DEAL_STORE.pop(deal_id, None)
 
 
 def _prune_pdf_cache() -> None:
     now = time.monotonic()
     expired = [k for k, (ts, _) in _UPLOADED_PDF_CACHE.items() if (now - ts) > _CACHE_TTL_SECONDS]
     for k in expired:
-        _UPLOADED_PDF_CACHE.pop(k, None)
-        _THREAD_DECISIONS.pop(k, None)
+        _evict_thread(k)
     while len(_UPLOADED_PDF_CACHE) > _MAX_CACHED_THREADS:
-        oldest_key, _ = _UPLOADED_PDF_CACHE.popitem(last=False)
-        _THREAD_DECISIONS.pop(oldest_key, None)
+        oldest_key = next(iter(_UPLOADED_PDF_CACHE))
+        _evict_thread(oldest_key)
 
 
-def _store_pdf_cache(thread_id: str, files: dict[str, bytes]) -> None:
+def _store_pdf_cache(thread_id: str, files: dict[str, bytes], deal_id: Optional[str] = None) -> None:
     _UPLOADED_PDF_CACHE[thread_id] = (time.monotonic(), files)
     _UPLOADED_PDF_CACHE.move_to_end(thread_id)
+    if deal_id:
+        _THREAD_TO_DEAL_ID[thread_id] = deal_id
     _prune_pdf_cache()
 
 
@@ -86,7 +101,7 @@ async def analyze_deal(
 
     resolved_deal_id = deal_id.strip() or f"deal-{uuid.uuid4().hex[:8]}"
     thread_id = f"{resolved_deal_id}-{uuid.uuid4().hex[:6]}"
-    _store_pdf_cache(thread_id, cache_entry)
+    _store_pdf_cache(thread_id, cache_entry, deal_id=resolved_deal_id)
     config = {"configurable": {"thread_id": thread_id}}
 
     try:
@@ -126,8 +141,8 @@ async def analyze_deal(
                     extracted_docs=extracted_docs_snapshot,
                     sync_remote=True,
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Background RAG indexing failed for %s: %s", resolved_deal_id, exc)
 
         threading.Thread(target=_bg_index, daemon=True, name="rag-index").start()
 

@@ -11,7 +11,7 @@
 ![Langfuse](https://img.shields.io/badge/Langfuse-Observability-18181B?style=flat-square)
 ![Cloud Run](https://img.shields.io/badge/Google_Cloud_Run-4285F4?style=flat-square&logo=googlecloud&logoColor=white)
 ![Vercel](https://img.shields.io/badge/Vercel-000000?style=flat-square&logo=vercel&logoColor=white)
-![pytest](https://img.shields.io/badge/pytest-51_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
+![pytest](https://img.shields.io/badge/pytest-54_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
 ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **verified, audit-ready billing configurations** with **clause-level bounding-box evidence**, **deterministic validation**, **cross-document conflict resolution**, and **human-in-the-loop (HITL) approval**.
@@ -75,14 +75,14 @@ flowchart TD
 | **AI Extraction** | Gemini API (`gemini-3.1-flash-lite` / `gemini-3-flash-preview` + fallback chain) & Pydantic v2 |
 | **Persistence** | Supabase PostgreSQL (RLS enabled) via non-blocking async REST worker |
 | **Observability** | Langfuse Cloud (latency, token usage, fallback & injection metadata) |
-| **Evaluation & CI** | Custom Python eval runner, LLM-as-a-Judge + regression gate, `pytest` (51 passing), GitHub Actions CI |
+| **Evaluation & CI** | Custom Python eval runner, LLM-as-a-Judge + regression gate, `pytest` (54 passing), GitHub Actions CI |
 | **RAG & Protocols** | Hybrid BM25 + Gemini `gemini-embedding-001` (768-dim) + RRF + `pgvector`, MCP Server (`FastMCP` + JSON-RPC 2.0) |
 
 ---
 
 ## Evaluation Benchmarks
 
-Measured via `backend/evals/run_evals.py` using live Gemini extraction with deterministic validation ([latest_benchmark.json](backend/evals/latest_benchmark.json)):
+Measured via `backend/evals/run_evals.py` across the **4 core live Gemini-evaluated deals** ([latest_benchmark.json](backend/evals/latest_benchmark.json); full synthetic suite contains **8 deals / 12 PDFs**):
 
 | Metric | Score |
 | :--- | :--- |
@@ -102,7 +102,7 @@ Measured via `backend/evals/run_evals.py` using live Gemini extraction with dete
 | `GET /api/v1/rag/stats` (Cloud Run cold start) | **`47% faster`** (`2.58 s`) | Direct Supabase `pgvector` hydration (0 re-embedding) |
 | `POST /api/v1/rag/ask` (Cloud Run cached) | **`0.0 ms` server** | 5-min TTL answer cache + singleton `genai.Client` |
 | `POST /api/v1/mcp` JSON-RPC `get_billing_terms` | **`0.4 ms` server** | Shared cached validation + `_meta.latency_ms` |
-| Full `pytest` suite (`51` tests) | **`83% faster`** (`4.35 s`) | Shared caches & zero redundant PDF parsing |
+| Full `pytest` suite (`54` tests) | **`83% faster`** (`4.35 s`) | Shared caches & zero redundant PDF parsing |
 
 The synthetic benchmark suite in `sample_contracts/` and `backend/evals/ground_truth/` covers **8 deals (12 PDFs)**, including clean deals, multi-document overrides (MSA / Order Form / Amendment), line-item sum and `qty × unit_price` mismatches, tiered usage commitments, multi-year EUR quarterly contracts, and an image-only scanned PDF that triggers Vision fallback.
 
@@ -133,7 +133,7 @@ contract-iq/
 │   │   ├── guardrails.py           # File limits, prompt-injection scanner & rate limiter
 │   │   └── main.py                 # FastAPI app & CORS setup
 │   ├── evals/                      # Synthetic PDF generator, 8 ground-truth JSONs, LLM judge & eval runner
-│   └── tests/                      # 51 unit & integration tests
+│   └── tests/                      # 54 unit & integration tests
 ├── frontend/
 │   └── src/
 │       ├── app/                    # layout.tsx, globals.css (Light/Dark tokens), page.tsx
@@ -162,7 +162,7 @@ npm install && npm run dev
 Run tests and evaluation:
 
 ```bash
-# Full pytest suite (51 tests)
+# Full pytest suite (54 tests)
 PYTHONPATH=backend backend/.venv/bin/pytest backend/tests/ -v
 
 # Regenerate synthetic PDFs + ground truth

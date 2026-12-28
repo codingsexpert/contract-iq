@@ -181,8 +181,8 @@ class ClauseStore:
             )
             if resp.status_code in (200, 206):
                 return {row["id"] for row in resp.json()}
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("pgvector existing IDs lookup skipped: %s", exc)
         return set()
 
     def _query_pgvector_rpc(
@@ -334,6 +334,12 @@ class ClauseStore:
                     all_chunks.append(summary)
 
         return self.index_chunks(all_chunks, sync_remote=sync_remote, skip_existing_remote=True)
+
+    def reindex_samples(self, sync_remote: bool = True) -> None:
+        """Public helper to force sample re-indexing without mutating private flags."""
+        with self._lock:
+            self._samples_indexed = False
+        self.ensure_samples_indexed(sync_remote=sync_remote)
 
     def ensure_samples_indexed(self, sync_remote: bool = False) -> None:
         """Hydrate from Supabase pgvector on cold start; fall back to local parsing only if empty."""

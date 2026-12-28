@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     max_pdf_pages: int = 50
     analyze_rate_limit_per_min: int = 10
     parse_rate_limit_per_min: int = 30
+    rag_rate_limit_per_min: int = 25
+    reindex_rate_limit_per_min: int = 5
+    mcp_rate_limit_per_min: int = 30
 
     @property
     def cors_origins(self) -> list[str]:

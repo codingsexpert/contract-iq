@@ -43,13 +43,19 @@ class ManualFeedbackRequest(BaseModel):
 
 
 @lru_cache(maxsize=8)
-def _cached_sample_validated(deal_id: str):
+def _cached_sample_validated_raw(deal_id: str):
     from app.api.deals import _build_grounded_sample_docs
     from app.validators.engine import validate_and_reconcile_deal
 
     docs = _build_grounded_sample_docs(deal_id)
     val = validate_and_reconcile_deal(deal_id=deal_id, documents=docs)
-    return docs, val
+    return tuple(docs), val
+
+
+def _cached_sample_validated(deal_id: str):
+    """Return defensive deep copies so routes can never mutate cached sample state."""
+    docs, val = _cached_sample_validated_raw(deal_id)
+    return [d.model_copy(deep=True) for d in docs], val.model_copy(deep=True)
 
 
 def _resolve_deal_docs(deal_id: str):

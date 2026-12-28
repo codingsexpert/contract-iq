@@ -40,3 +40,7 @@ tmp/
 uploads/
 *.sqlite
 *.db
+
+# Deployment metadata
+.vercel/
+frontend/.gitignore

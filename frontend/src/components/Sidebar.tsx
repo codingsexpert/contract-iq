@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  DashboardIcon,
   DownloadIcon,
   FileIcon,
   HistoryIcon,
@@ -17,7 +16,6 @@ interface SidebarProps {
 }
 
 const navItems: { label: string; tab: PanelTab; Icon: typeof FileIcon }[] = [
-  { label: "Dashboard", tab: "terms", Icon: DashboardIcon },
   { label: "Contracts", tab: "terms", Icon: FileIcon },
   { label: "Billing Plans", tab: "billing", Icon: ReceiptIcon },
   { label: "Exports", tab: "stripe", Icon: DownloadIcon },
@@ -33,12 +31,7 @@ export default function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
       </div>
       <nav className="sideNav" aria-label="Primary navigation">
         {navItems.map(({ label, tab, Icon }) => {
-          const active =
-            (label === "Contracts" && activeTab === "terms") ||
-            (label === "Billing Plans" && activeTab === "billing") ||
-            (label === "Exports" && activeTab === "stripe") ||
-            (label === "AI Copilot" && activeTab === "ai") ||
-            (label === "History" && activeTab === "audit");
+          const active = activeTab === tab;
           return (
             <button
               key={label}

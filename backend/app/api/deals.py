@@ -115,19 +115,23 @@ def _f(
     quote: str,
     conf: float = 0.96,
 ) -> ExtractedField:
+    evidence = _li_ev(parsed_doc, quote, doc_type, conf)
+    return ExtractedField(field_name=name, value=val, evidence=evidence)
+
+
+def _li_ev(parsed_doc, quote: str, doc_type: DocumentType, conf: float = 0.96):
     try:
         _, pdf_bytes = _parse_cached_sample_pdf(parsed_doc.filename)
     except HTTPException:
         pdf_path = SAMPLE_DIR / parsed_doc.filename
         pdf_bytes = pdf_path.read_bytes() if pdf_path.exists() else None
-    evidence = find_quote_evidence(
+    return find_quote_evidence(
         parsed_doc=parsed_doc,
         verbatim_quote=quote,
         doc_type=doc_type,
         confidence=conf,
         pdf_bytes=pdf_bytes,
     )
-    return ExtractedField(field_name=name, value=val, evidence=evidence)
 
 
 def _record_audit(
@@ -225,7 +229,7 @@ def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContract
                     unit_price=Decimal("1000.00"),
                     billing_cycle=BillingCycle.ANNUAL,
                     annual_amount=Decimal("40000.00"),
-                    evidence=find_quote_evidence(ord_p, "CloudPulse Enterprise Platform", DocumentType.ORDER_FORM, 0.97),
+                    evidence=_li_ev(ord_p, "CloudPulse Enterprise Platform", DocumentType.ORDER_FORM, 0.97),
                 ),
                 LineItem(
                     description="Dedicated Onboarding Package",
@@ -233,7 +237,7 @@ def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContract
                     unit_price=Decimal("8000.00"),
                     billing_cycle=BillingCycle.ANNUAL,
                     annual_amount=Decimal("8000.00"),
-                    evidence=find_quote_evidence(ord_p, "Dedicated Onboarding Package", DocumentType.ORDER_FORM, 0.96),
+                    evidence=_li_ev(ord_p, "Dedicated Onboarding Package", DocumentType.ORDER_FORM, 0.96),
                 ),
             ],
         )
@@ -275,7 +279,7 @@ def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContract
                     unit_price=Decimal("1000.00"),
                     billing_cycle=BillingCycle.ANNUAL,
                     annual_amount=Decimal("50000.00"),
-                    evidence=find_quote_evidence(ord_p, "DataForge Analytics Seats", DocumentType.ORDER_FORM, 0.95),
+                    evidence=_li_ev(ord_p, "DataForge Analytics Seats", DocumentType.ORDER_FORM, 0.95),
                 ),
             ],
         )
@@ -291,7 +295,7 @@ def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContract
                     unit_price=Decimal("950.00"),
                     billing_cycle=BillingCycle.ANNUAL,
                     annual_amount=Decimal("71250.00"),
-                    evidence=find_quote_evidence(amd_p, "75 seats at a discounted rate of $950.00", DocumentType.AMENDMENT, 0.97),
+                    evidence=_li_ev(amd_p, "75 seats at a discounted rate of $950.00", DocumentType.AMENDMENT, 0.97),
                 ),
             ],
         )
@@ -321,7 +325,7 @@ def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContract
                     unit_price=Decimal("32000.00"),
                     billing_cycle=BillingCycle.ANNUAL,
                     annual_amount=Decimal("32000.00"),
-                    evidence=find_quote_evidence(ord_p, "Core Platform License", DocumentType.ORDER_FORM, 0.96),
+                    evidence=_li_ev(ord_p, "Core Platform License", DocumentType.ORDER_FORM, 0.96),
                 ),
                 LineItem(
                     description="Premium Support SLA",
@@ -329,7 +333,7 @@ def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContract
                     unit_price=Decimal("12000.00"),
                     billing_cycle=BillingCycle.ANNUAL,
                     annual_amount=Decimal("12000.00"),
-                    evidence=find_quote_evidence(ord_p, "Premium Support SLA", DocumentType.ORDER_FORM, 0.96),
+                    evidence=_li_ev(ord_p, "Premium Support SLA", DocumentType.ORDER_FORM, 0.96),
                 ),
                 LineItem(
                     description="API Connector Add-on",
@@ -337,7 +341,7 @@ def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContract
                     unit_price=Decimal("4000.00"),
                     billing_cycle=BillingCycle.ANNUAL,
                     annual_amount=Decimal("8000.00"),
-                    evidence=find_quote_evidence(ord_p, "API Connector Add-on", DocumentType.ORDER_FORM, 0.95),
+                    evidence=_li_ev(ord_p, "API Connector Add-on", DocumentType.ORDER_FORM, 0.95),
                 ),
             ],
         )

@@ -29,7 +29,7 @@ type AiSubTab = "rag" | "risks" | "diff" | "agents";
 interface AiCopilotPanelProps {
   apiUrl: string;
   dealId: string;
-  isSampleDeal: boolean;
+  insightsVersion: number;
   activeDealDocs: string[];
   onJumpToCitation: (ev: ClauseEvidence, label: string) => void;
 }
@@ -49,6 +49,7 @@ function toneForLevel(level: string): string {
 export default function AiCopilotPanel({
   apiUrl,
   dealId,
+  insightsVersion,
   activeDealDocs,
   onJumpToCitation,
 }: AiCopilotPanelProps) {
@@ -66,13 +67,16 @@ export default function AiCopilotPanel({
   const [isLoadingInsights, setIsLoadingInsights] = useState(false);
 
   const [agentReport, setAgentReport] = useState<MultiAgentReport | null>(null);
+  const [agentError, setAgentError] = useState<string | null>(null);
   const [isRunningAgents, setIsRunningAgents] = useState(false);
 
   useEffect(() => {
     setAgentReport(null);
+    setAgentError(null);
     if (!dealId) return;
 
-    const cached = INSIGHTS_CACHE.get(dealId);
+    const cacheKey = `${dealId}:v${insightsVersion}`;
+    const cached = INSIGHTS_CACHE.get(cacheKey);
     if (cached) {
       setAnomalies(cached.anomalies);
       setCalibration(cached.calibration);
@@ -93,7 +97,7 @@ export default function AiCopilotPanel({
       .then((r) => (r.ok ? (r.json() as Promise<DealInsightsResponse>) : null))
       .then((data) => {
         if (cancelled || !data) return;
-        INSIGHTS_CACHE.set(dealId, data);
+        INSIGHTS_CACHE.set(cacheKey, data);
         setAnomalies(data.anomalies);
         setCalibration(data.calibration);
         setDiffReport(data.diff);
@@ -109,7 +113,7 @@ export default function AiCopilotPanel({
     return () => {
       cancelled = true;
     };
-  }, [apiUrl, dealId]);
+  }, [apiUrl, dealId, insightsVersion]);
 
   async function runAsk(q: string) {
     const trimmed = q.trim();
@@ -139,11 +143,18 @@ export default function AiCopilotPanel({
   async function runMultiAgent() {
     if (!dealId || isRunningAgents) return;
     setIsRunningAgents(true);
+    setAgentError(null);
     try {
       const resp = await fetch(`${apiUrl}/api/v1/ai/multi-agent/${encodeURIComponent(dealId)}`, {
         method: "POST",
       });
-      if (resp.ok) setAgentReport(await resp.json());
+      if (!resp.ok) {
+        const body = await resp.json().catch(() => ({}));
+        throw new Error(body.detail || `Multi-agent audit failed (${resp.status})`);
+      }
+      setAgentReport(await resp.json());
+    } catch (err) {
+      setAgentError(err instanceof Error ? err.message : "Failed to run multi-agent audit.");
     } finally {
       setIsRunningAgents(false);
     }
@@ -455,6 +466,12 @@ export default function AiCopilotPanel({
               {isRunningAgents ? "Running..." : agentReport ? "Re-run Audit" : "Run Audit"}
             </button>
           </div>
+
+          {agentError && (
+            <div className="issueRow" style={{ marginBottom: 12 }}>
+              <AlertIcon size={14} /> {agentError}
+            </div>
+          )}
 
           {!agentReport ? (
             <p className="cardNote">
