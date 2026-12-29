@@ -98,6 +98,7 @@ def persist_billing_config(config_dump: dict[str, Any]) -> bool:
     try:
         resp = httpx.post(
             f"{base_url}/rest/v1/billing_configs",
+            params={"on_conflict": "deal_id"},
             headers=headers,
             json=payload,
             timeout=5.0,

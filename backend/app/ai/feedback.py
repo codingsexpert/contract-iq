@@ -203,20 +203,46 @@ class FeedbackStore:
         self,
         doc_type: DocumentType = DocumentType.UNKNOWN,
         limit: int = 4,
+        query_text: Optional[str] = None,
     ) -> list[FeedbackExample]:
+        """Rank human corrections by doc_type + lexical/semantic similarity to query_text."""
         self._ensure_hydrated()
         with self._lock:
-            exact = [it for it in self._items if it.doc_type == doc_type]
-            others = [it for it in self._items if it.doc_type != doc_type]
+            items = list(self._items)
+        if not items:
+            return []
+        if not query_text or not query_text.strip():
+            exact = [it for it in items if it.doc_type == doc_type]
+            others = [it for it in items if it.doc_type != doc_type]
             return (exact + others)[:limit]
+
+        import re
+
+        q_toks = set(re.findall(r"[a-z0-9]+", query_text.lower()))
+
+        def _score(it: FeedbackExample) -> float:
+            doc_bonus = 0.25 if it.doc_type == doc_type else 0.0
+            hay = f"{it.field_name.replace('_', ' ')} {it.quote_snippet or ''} {it.model_value} {it.corrected_value}".lower()
+            h_toks = set(re.findall(r"[a-z0-9]+", hay))
+            union = len(q_toks | h_toks) or 1
+            jaccard = len(q_toks & h_toks) / union
+            return doc_bonus + jaccard
+
+        items.sort(key=_score, reverse=True)
+        return items[:limit]
 
     def get_few_shot_block(
         self,
         doc_type: DocumentType = DocumentType.UNKNOWN,
         limit: int = 4,
+        query_text: Optional[str] = None,
     ) -> str:
-        """Render recent human corrections as dynamic few-shot guidance for Gemini."""
-        examples = self.get_examples_for_prompt(doc_type=doc_type, limit=limit)
+        """Render most relevant human corrections as dynamic few-shot guidance for Gemini."""
+        examples = self.get_examples_for_prompt(
+            doc_type=doc_type,
+            limit=limit,
+            query_text=query_text,
+        )
         if not examples:
             return ""
         lines = [
@@ -232,6 +258,7 @@ class FeedbackStore:
 
     def get_field_error_rates(self) -> dict[str, float]:
         """Return empirical correction penalty per field for confidence calibration."""
+        self._ensure_hydrated()
         with self._lock:
             counts: dict[str, int] = {}
             for it in self._items:

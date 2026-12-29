@@ -13,8 +13,10 @@ Run from repo root:
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -33,7 +35,11 @@ def _is_relevant(chunk, expected_deals: list[str], expected_keywords: list[str])
     hay = f"{chunk.customer_name or ''} {chunk.section_title or ''} {chunk.content}".lower()
     if not expected_keywords:
         return True
-    return any(kw.lower() in hay for kw in expected_keywords)
+    # Word-boundary match prevents short keywords like "no" from matching "notice" or "novabilling"
+    return any(
+        re.search(rf"\b{re.escape(kw.lower())}\b", hay) is not None
+        for kw in expected_keywords
+    )
 
 
 def _compute_metrics(ranked_rels: list[list[int]]) -> dict[str, float]:
@@ -139,6 +145,11 @@ def run_ablation(use_live_embeddings: bool = False) -> dict[str, Any]:
 
 
 if __name__ == "__main__":
-    out = run_ablation(use_live_embeddings=True)
-    OUT_PATH.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--offline", action="store_true", help="Use deterministic local-hash embeddings.")
+    parser.add_argument("--out", type=str, default="", help="Optional output JSON filename inside evals/.")
+    args = parser.parse_args()
+    out = run_ablation(use_live_embeddings=not args.offline)
+    target = Path(__file__).resolve().parent / args.out if args.out else OUT_PATH
+    target.write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(json.dumps(out, indent=2))

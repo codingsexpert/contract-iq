@@ -139,6 +139,36 @@ def fit_temperature(
     return best_t, True
 
 
+def fit_temperature_cv(
+    grouped_observations: dict[str, list[tuple[float, int]]],
+    default_temperature: float = 1.35,
+) -> tuple[float, float]:
+    """Leave-one-deal-out cross-validated temperature fitting to reduce small-sample overfitting.
+
+    Returns `(mean_fitted_temperature, held_out_brier_score)`.
+    """
+    keys = [k for k, v in grouped_observations.items() if v]
+    if len(keys) < 2:
+        all_obs = [o for v in grouped_observations.values() for o in v]
+        t, _ = fit_temperature(all_obs, default_temperature=default_temperature)
+        brier, _ = compute_brier_and_ece([( _sigmoid(_logit(p) / t), y) for p, y in all_obs])
+        return t, brier
+
+    temps: list[float] = []
+    held_out: list[tuple[float, int]] = []
+    for hold_key in keys:
+        train_obs = [o for k in keys if k != hold_key for o in grouped_observations[k]]
+        test_obs = grouped_observations[hold_key]
+        t_fold, _ = fit_temperature(train_obs, default_temperature=default_temperature)
+        temps.append(t_fold)
+        for p, y in test_obs:
+            held_out.append((_sigmoid(_logit(p) / t_fold), y))
+
+    mean_t = round(sum(temps) / len(temps), 2)
+    brier, _ = compute_brier_and_ece(held_out)
+    return mean_t, brier
+
+
 def calibrate_deal(
     deal_id: str,
     documents: list[ExtractedContractTerms],

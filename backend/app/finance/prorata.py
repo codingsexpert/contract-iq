@@ -111,6 +111,47 @@ def compute_prorata_amendment(req: ProrataRequest) -> ProrataBreakdown:
     )
 
 
+def default_prorata_for_validation(
+    validation: object,
+    amendment_effective_date: Optional[date] = None,
+    new_annual_amount: Optional[Decimal] = None,
+    old_annual_amount: Optional[Decimal] = None,
+) -> ProrataBreakdown:
+    """Build a default mid-term pro-rata calculation directly from a deal's ValidationReport."""
+    t = getattr(validation, "resolved_terms", {}) or {}
+    conflicts = getattr(validation, "conflicts", []) or []
+    start = date.fromisoformat(str(t.get("effective_date") or "2026-02-01"))
+    end = date.fromisoformat(str(t.get("end_date") or "2027-01-31"))
+    currency = str(t.get("currency") or "USD")
+    tcv_conflict = next((c for c in conflicts if c.field_name == "total_contract_value"), None)
+    if tcv_conflict:
+        old_amt = Decimal(str(tcv_conflict.lower_value))
+        new_amt = Decimal(str(tcv_conflict.higher_value))
+        default_eff = date(start.year, min(12, start.month + 1), 15) if start.month < 12 else start
+    else:
+        amt = Decimal(
+            str(
+                t.get("total_contract_value")
+                or t.get("annual_recurring_revenue")
+                or t.get("minimum_annual_commitment")
+                or 50000
+            )
+        )
+        old_amt = amt
+        new_amt = amt
+        default_eff = start
+    return compute_prorata_amendment(
+        ProrataRequest(
+            term_start=start,
+            term_end=end,
+            amendment_effective_date=amendment_effective_date or default_eff,
+            old_annual_amount=old_annual_amount if old_annual_amount is not None else old_amt,
+            new_annual_amount=new_annual_amount if new_annual_amount is not None else new_amt,
+            currency=currency,
+        )
+    )
+
+
 class RampRequest(BaseModel):
     base_annual_amount: Decimal = Field(..., ge=0)
     years: int = Field(default=3, ge=1, le=10)

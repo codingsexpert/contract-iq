@@ -10,14 +10,26 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from functools import lru_cache
+import logging
 from pathlib import Path
+import threading
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException
+logger = logging.getLogger(__name__)
+
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from app.ai.feedback import get_feedback_store
+from app.config import get_settings
+from app.guardrails import (
+    enforce_rate_limit,
+    redact_pii,
+    sanitize_actor,
+    sanitize_untrusted_text,
+    validate_override_payload,
+)
 from app.db.repository import (
     fetch_audit_logs,
     persist_audit_log_async,
@@ -42,6 +54,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 SAMPLE_DIR = REPO_ROOT / "sample_contracts"
 
 # In-memory deal store for fast local/demo HITL state (synced to Supabase in prod when configured)
+_STORE_LOCK = threading.RLock()
 _DEAL_STORE: dict[str, dict[str, Any]] = {}
 _AUDIT_STORE: dict[str, list[dict[str, Any]]] = {}
 
@@ -57,9 +70,9 @@ class SampleDealMeta(BaseModel):
 
 class SampleApproveRequest(BaseModel):
     action: str = Field(default="APPROVE", pattern="^(APPROVE|REJECT)$")
-    approved_by: str = "finance-reviewer"
+    approved_by: str = Field(default="finance-reviewer", max_length=120)
     overrides: Optional[dict[str, Any]] = None
-    note: Optional[str] = None
+    note: Optional[str] = Field(default=None, max_length=500)
 
 
 class AuditEntry(BaseModel):
@@ -162,13 +175,14 @@ def _record_audit(
         "note": note,
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    history = _AUDIT_STORE.setdefault(deal_id, [])
-    stamped = stamp_audit_entry(raw, history)
-    history.append(stamped)
+    with _STORE_LOCK:
+        history = _AUDIT_STORE.setdefault(deal_id, [])
+        stamped = stamp_audit_entry(raw, history)
+        history.append(stamped)
     try:
         get_local_store().save_audit_entry(stamped)
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Local audit save failed for %s: %s", deal_id, exc)
     persist_audit_log_async(
         deal_id=deal_id,
         action=action,
@@ -385,13 +399,13 @@ def _build_grounded_sample_docs_uncached(deal_id: str) -> list[ExtractedContract
 
 
 @router.get("/samples", response_model=list[SampleDealMeta])
-async def list_samples() -> list[SampleDealMeta]:
+def list_samples() -> list[SampleDealMeta]:
     """Return metadata for pre-loaded B2B sample deals."""
     return _SAMPLE_CATALOG
 
 
 @router.get("/samples/{deal_id}/pdf/{filename}")
-async def get_sample_pdf(deal_id: str, filename: str) -> FileResponse:
+def get_sample_pdf(deal_id: str, filename: str) -> FileResponse:
     """Serve a sample contract PDF safely (no path traversal)."""
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
@@ -411,7 +425,7 @@ def _render_cached_sample_png(filename: str, page_number: int) -> bytes:
 
 
 @router.get("/samples/{deal_id}/page/{filename}/{page_number}")
-async def get_sample_pdf_page_image(deal_id: str, filename: str, page_number: int) -> Response:
+def get_sample_pdf_page_image(deal_id: str, filename: str, page_number: int) -> Response:
     """Render a 1-indexed PDF page to PNG (cached in memory + browser) for instant tab switching."""
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
@@ -433,7 +447,7 @@ async def get_sample_pdf_page_image(deal_id: str, filename: str, page_number: in
 
 
 @router.post("/samples/{deal_id}/load", response_model=DealAnalysisResponse)
-async def load_sample_deal(deal_id: str) -> DealAnalysisResponse:
+def load_sample_deal(deal_id: str) -> DealAnalysisResponse:
     """Run real PyMuPDF grounding + deterministic validation on a sample deal."""
     docs = _build_grounded_sample_docs(deal_id)
     validation = validate_and_reconcile_deal(deal_id=deal_id, documents=docs)
@@ -470,8 +484,15 @@ async def load_sample_deal(deal_id: str) -> DealAnalysisResponse:
 
 
 @router.post("/samples/{deal_id}/decision", response_model=DealAnalysisResponse)
-async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> DealAnalysisResponse:
+def decide_sample_deal(request: Request, deal_id: str, payload: SampleApproveRequest) -> DealAnalysisResponse:
     """Approve (with optional overrides) or reject a loaded sample deal."""
+    enforce_rate_limit(request, "decision", max_requests=get_settings().decision_rate_limit_per_min)
+    new_overrides = validate_override_payload(payload.overrides)
+    actor = sanitize_actor(payload.approved_by)
+    safe_note = sanitize_untrusted_text(payload.note or "", max_chars=500).strip() or None
+    if safe_note and get_settings().enable_pii_redaction:
+        safe_note, _ = redact_pii(safe_note, include_contact=False)
+    payload = payload.model_copy(update={"approved_by": actor, "overrides": new_overrides or None, "note": safe_note})
     entry = _DEAL_STORE.get(deal_id)
     if entry is None:
         docs = _build_grounded_sample_docs(deal_id)
@@ -486,7 +507,6 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
         _DEAL_STORE[deal_id] = entry
 
     validation: ValidationReport = entry["validation"]
-    new_overrides = payload.overrides or {}
     last_overrides = entry.get("last_overrides")
 
     # Idempotency guard: if the deal is already in the exact same terminal state
@@ -566,13 +586,16 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
             note=payload.note or "Rejected during HITL review.",
         )
     else:
-        billing_cfg: BillingConfig = generate_billing_config(
-            deal_id=deal_id,
-            documents=entry["documents"],
-            validation=validation,
-            human_overrides=payload.overrides,
-            approved_by=payload.approved_by,
-        )
+        try:
+            billing_cfg: BillingConfig = generate_billing_config(
+                deal_id=deal_id,
+                documents=entry["documents"],
+                validation=validation,
+                human_overrides=payload.overrides,
+                approved_by=payload.approved_by,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         entry["status"] = "APPROVED"
         entry["billing_config"] = billing_cfg
         entry["last_overrides"] = dict(new_overrides)
@@ -597,7 +620,7 @@ async def decide_sample_deal(deal_id: str, payload: SampleApproveRequest) -> Dea
 
 
 @router.get("/deals/{deal_id}/audit", response_model=list[AuditEntry])
-async def get_deal_audit(deal_id: str) -> list[AuditEntry]:
+def get_deal_audit(deal_id: str) -> list[AuditEntry]:
     """Return immutable hash-chained HITL audit entries (memory -> SQLite -> Supabase fallback)."""
     rows = _AUDIT_STORE.get(deal_id)
     if rows:

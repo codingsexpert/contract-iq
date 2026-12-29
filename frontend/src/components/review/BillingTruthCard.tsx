@@ -15,8 +15,8 @@ export default function BillingTruthCard({ rows, badgeText, badgeTone }: Billing
     <section className="card truthCard">
       <div className="cardHead">
         <div>
-          <p className="sectionLabel">Final billing truth</p>
-          <h2>What finance will actually bill</h2>
+          <p className="sectionLabel">Final terms</p>
+          <h2>Billing truth</h2>
         </div>
         <span className={`badge ${badgeTone}`}>{badgeText}</span>
       </div>
@@ -31,7 +31,6 @@ export default function BillingTruthCard({ rows, badgeText, badgeTone }: Billing
           </div>
         ))}
       </div>
-      <p className="cardNote">Updates live as you resolve conflicts or edit terms below.</p>
     </section>
   );
 }

@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 from datetime import datetime, timezone
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import LETTER
@@ -77,12 +78,13 @@ def generate_approval_memo_pdf(
     vendor = str(t.get("vendor_name") or "—")
     currency = str(t.get("currency") or "USD").upper()
     now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    e = xml_escape
 
     story: list[Any] = [
         Paragraph("ContractIQ — Executive Billing Approval Memo", title_style),
         Paragraph(
-            f"Deal: <b>{customer}</b> ({deal_id}) &nbsp;|&nbsp; Vendor: {vendor} &nbsp;|&nbsp; "
-            f"Status: <b>{status}</b> &nbsp;|&nbsp; Generated: {now_str}",
+            f"Deal: <b>{e(customer)}</b> ({e(deal_id)}) &nbsp;|&nbsp; Vendor: {e(vendor)} &nbsp;|&nbsp; "
+            f"Status: <b>{e(status)}</b> &nbsp;|&nbsp; Generated: {e(now_str)}",
             sub_style,
         ),
     ]
@@ -116,7 +118,7 @@ def generate_approval_memo_pdf(
     # 2. Cross-Document Precedence & Conflicts
     story.append(Paragraph("2. Source Documents & Resolved Conflicts", h2_style))
     doc_names = ", ".join(f"{d.source_doc_id} ({d.doc_type.value})" for d in documents)
-    story.append(Paragraph(f"<b>Analyzed Documents:</b> {doc_names}", body_style))
+    story.append(Paragraph(f"<b>Analyzed Documents:</b> {e(doc_names)}", body_style))
     story.append(Spacer(1, 5))
     if validation.conflicts:
         c_rows = [["Field", "Lower Doc Value", "Winning Higher Value", "Precedence"]]
@@ -150,7 +152,7 @@ def generate_approval_memo_pdf(
     story.append(Paragraph("3. Validation Findings & Billing Risk Traps", h2_style))
     if validation.issues:
         for iss in validation.issues[:6]:
-            story.append(Paragraph(f"• <b>[{iss.severity.value}]</b> {iss.message}", body_style))
+            story.append(Paragraph(f"• <b>[{e(iss.severity.value)}]</b> {e(iss.message)}", body_style))
     else:
         story.append(Paragraph("• All deterministic math, date, and mandatory-field checks passed.", body_style))
     if risk_traps:
@@ -158,7 +160,7 @@ def generate_approval_memo_pdf(
         for trap in risk_traps[:5]:
             story.append(
                 Paragraph(
-                    f"• <b>[{trap.get('risk_level', 'LOW')}] {trap.get('rule', '')}</b>: {trap.get('explanation', '')}",
+                    f"• <b>[{e(str(trap.get('risk_level', 'LOW')))}] {e(str(trap.get('rule', '')))}</b>: {e(str(trap.get('explanation', '')))}",
                     body_style,
                 )
             )

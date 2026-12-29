@@ -1,0 +1,20 @@
+# AWS App Runner config (use repo root "/" as source directory so sample_contracts/ is included)
+version: 1.0
+runtime: python311
+build:
+  commands:
+    build:
+      - pip install -r backend/requirements.txt
+run:
+  runtime-version: 3.11
+  command: uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips="*"
+  network:
+    port: 8000
+    env: PORT
+  env:
+    - name: APP_ENV
+      value: production
+    - name: PYTHONPATH
+      value: .
+    - name: ENABLE_PII_REDACTION
+      value: "true"

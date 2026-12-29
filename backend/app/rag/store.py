@@ -45,11 +45,23 @@ def _parse_pgvector_literal(raw: object) -> list[float]:
     return []
 
 
+def _contextual_chunk_text(chunk: ClauseChunk) -> str:
+    """Prepend structured legal provenance header for richer BM25 & dense embeddings."""
+    rank = chunk.doc_type.precedence_rank
+    section = chunk.section_title or "General"
+    header = (
+        f"[Deal: {chunk.customer_name or chunk.deal_id} ({chunk.deal_id}) | "
+        f"Doc: {chunk.doc_type.value} (rank {rank}) | Page: {chunk.page_number} | Section: {section}]"
+    )
+    return f"{header}\n{chunk.content}"
+
+
 class ClauseStore:
     """Thread-safe Hybrid RAG clause index with Supabase pgvector hydration & HNSW RPC."""
 
     def __init__(self, use_live_embeddings: bool = True) -> None:
         self._lock = threading.RLock()
+        self._init_lock = threading.Lock()
         self._embedder = EmbeddingService(use_live=use_live_embeddings)
         self._use_live = use_live_embeddings
         self._chunks: dict[str, ClauseChunk] = {}
@@ -57,6 +69,7 @@ class ClauseStore:
         self._vector_backends: dict[str, str] = {}
         self._bm25_index: Optional[BM25Index] = None
         self._samples_indexed = False
+        self._index_version = 0
         self._pgvector_available: Optional[bool] = None
         self._hybrid_sql_available: Optional[bool] = None
 
@@ -65,11 +78,7 @@ class ClauseStore:
             self._bm25_index = None
             return
         ids = list(self._chunks.keys())
-        docs = [
-            f"{self._chunks[cid].customer_name or ''} {self._chunks[cid].deal_id} "
-            f"{self._chunks[cid].section_title or ''} {self._chunks[cid].content}"
-            for cid in ids
-        ]
+        docs = [_contextual_chunk_text(self._chunks[cid]) for cid in ids]
         self._bm25_index = BM25Index(ids, docs)
 
     def _supabase_cfg(self) -> Optional[tuple[str, dict[str, str]]]:
@@ -317,10 +326,7 @@ class ClauseStore:
                 to_embed.append(c)
 
         if to_embed:
-            texts = [
-                f"{c.customer_name or ''} | {c.section_title or ''} | {c.content}"
-                for c in to_embed
-            ]
+            texts = [_contextual_chunk_text(c) for c in to_embed]
             vectors, backend = self._embedder.embed_texts(texts)
             with self._lock:
                 for chunk, vec in zip(to_embed, vectors):
@@ -328,6 +334,7 @@ class ClauseStore:
                     self._vectors[chunk.id] = vec
                     self._vector_backends[chunk.id] = backend
                 self._rebuild_bm25_locked()
+                self._index_version += 1
 
         if sync_remote:
             upload_pairs: list[tuple[ClauseChunk, list[float]]] = []
@@ -385,18 +392,24 @@ class ClauseStore:
         self.ensure_samples_indexed(sync_remote=sync_remote)
 
     def ensure_samples_indexed(self, sync_remote: bool = False) -> None:
-        """Hydrate from Supabase pgvector on cold start; fall back to local parsing only if empty."""
-        with self._lock:
+        """Hydrate from Supabase pgvector on cold start without holding _lock during HTTP I/O."""
+        if self._samples_indexed and not sync_remote:
+            return
+        with self._init_lock:
             if self._samples_indexed and not sync_remote:
                 return
             if not self._samples_indexed and self._use_live:
                 hydrated = self._hydrate_from_pgvector()
                 if hydrated >= 20:
-                    self._samples_indexed = True
+                    with self._lock:
+                        self._samples_indexed = True
                     if not sync_remote:
                         return
-            self._samples_indexed = True
+            self._index_samples_from_disk(sync_remote=sync_remote)
+            with self._lock:
+                self._samples_indexed = True
 
+    def _index_samples_from_disk(self, sync_remote: bool = False) -> None:
         from app.api.deals import _SAMPLE_CATALOG, _build_grounded_sample_docs
 
         all_chunks: list[ClauseChunk] = []

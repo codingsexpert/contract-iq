@@ -76,15 +76,15 @@ def deterministic_judge(
 
     src_nums = {_normalize_num(m) for m in _MONEY_RE.findall(source_context)}
     out_nums = {_normalize_num(m) for m in _MONEY_RE.findall(candidate_output)}
-    unsupported_nums = (out_nums - src_nums) if src_nums else set()
+    unsupported_nums = out_nums - src_nums
 
     src_pcts = set(_PCT_RE.findall(source_context))
     out_pcts = set(_PCT_RE.findall(candidate_output))
-    unsupported_pcts = (out_pcts - src_pcts) if src_pcts else set()
+    unsupported_pcts = out_pcts - src_pcts
 
     src_nets = {m for m in _NET_RE.findall(source_context)}
     out_nets = {m for m in _NET_RE.findall(candidate_output)}
-    unsupported_nets = (out_nets - src_nets) if src_nets else set()
+    unsupported_nets = out_nets - src_nets
 
     total_unsupported = len(unsupported_nums) + len(unsupported_pcts) + len(unsupported_nets)
 
@@ -180,10 +180,10 @@ def check_regression_gate(
     baseline_path: Optional[Path] = None,
     max_drop: float = 0.03,
 ) -> tuple[bool, list[str]]:
-    """Compare current eval summary against baseline JSON; flag any metric regression."""
+    """Compare current eval summary against baseline JSON; fail closed if baseline is missing."""
     path = baseline_path or (Path(__file__).resolve().parent / "latest_benchmark.json")
     if not path.exists():
-        return True, []
+        return False, [f"Baseline benchmark file missing: {path}"]
     baseline = json.loads(path.read_text(encoding="utf-8"))
     regressions: list[str] = []
     for metric in _KEY_METRICS:

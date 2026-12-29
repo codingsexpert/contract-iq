@@ -9,7 +9,8 @@ Core principle:
 from __future__ import annotations
 
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
+import re
 from typing import Any, Optional
 
 from app.schemas.contract import (
@@ -199,6 +200,42 @@ def _check_single_document(doc: ExtractedContractTerms) -> list[ValidationIssue]
     return issues
 
 
+def _doc_sort_key(doc: ExtractedContractTerms) -> tuple[int, str, str]:
+    eff = doc.effective_date.effective_value if doc.effective_date else None
+    eff_iso = eff.isoformat() if eff is not None and hasattr(eff, "isoformat") else str(eff or "")
+    return (doc.doc_type.precedence_rank, eff_iso, doc.source_doc_id)
+
+
+def _split_even_with_remainder(total: Decimal, periods: int, label_prefix: str, currency: str, payment_terms_days: int) -> list[BillingScheduleEntry]:
+    """Split `total` across `periods` and place any penny rounding remainder on the final invoice."""
+    if periods <= 1:
+        return [
+            BillingScheduleEntry(
+                period_index=1,
+                label=label_prefix,
+                amount=total.quantize(Decimal("0.01")),
+                currency=currency,
+                payment_terms_days=payment_terms_days,
+            )
+        ]
+    base = (total / Decimal(periods)).quantize(Decimal("0.01"))
+    entries: list[BillingScheduleEntry] = []
+    running = Decimal("0.00")
+    for idx in range(1, periods + 1):
+        amt = (total - running).quantize(Decimal("0.01")) if idx == periods else base
+        running += amt
+        entries.append(
+            BillingScheduleEntry(
+                period_index=idx,
+                label=f"{label_prefix} {idx} Invoice",
+                amount=amt,
+                currency=currency,
+                payment_terms_days=payment_terms_days,
+            )
+        )
+    return entries
+
+
 def validate_and_reconcile_deal(
     deal_id: str,
     documents: list[ExtractedContractTerms],
@@ -207,7 +244,7 @@ def validate_and_reconcile_deal(
 
     Documents are ordered by legal precedence: MSA (1) < ORDER_FORM (2) < AMENDMENT (3).
     """
-    ordered = sorted(documents, key=lambda d: d.doc_type.precedence_rank)
+    ordered = sorted(documents, key=_doc_sort_key)
     issues: list[ValidationIssue] = []
     conflicts: list[ConflictIssue] = []
     resolved_terms: dict[str, Any] = {}
@@ -309,6 +346,110 @@ def validate_and_reconcile_deal(
     )
 
 
+_MONEY_SUFFIX_MULTIPLIERS = {
+    "k": Decimal("1000"),
+    "m": Decimal("1000000"),
+    "b": Decimal("1000000000"),
+}
+_NUMERIC_TOKEN_RE = re.compile(r"[-+]?\d[\d,]*(?:\.\d+)?")
+
+
+def _parse_decimal_override(raw: Any, field_label: str) -> Optional[Decimal]:
+    """Parse numeric or human-formatted currency overrides (e.g. '$50,000', '90', '50k')."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, Decimal):
+        val = raw
+    elif isinstance(raw, (int, float)):
+        val = Decimal(str(raw))
+    else:
+        text = str(raw).strip()
+        if not text:
+            return None
+        cleaned = re.sub(r"^(?:USD|EUR|GBP|INR|CAD|AUD|SGD)\s*", "", text, flags=re.IGNORECASE)
+        cleaned = cleaned.replace("$", "").replace("€", "").replace("£", "").replace("₹", "").strip()
+        cleaned = re.sub(
+            r"\s*(?:per\s+month|/\s*month|/\s*mo|monthly|annually|%|percent)\s*$",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        ).strip()
+        mult = Decimal("1")
+        if cleaned and re.match(r"^[-+]?\d[\d,]*(?:\.\d+)?[kmbKMB]$", cleaned):
+            mult = _MONEY_SUFFIX_MULTIPLIERS[cleaned[-1].lower()]
+            cleaned = cleaned[:-1]
+        cleaned = cleaned.replace(",", "")
+        try:
+            val = Decimal(cleaned) * mult
+        except InvalidOperation as exc:
+            raise ValueError(f"Invalid {field_label} '{text}'. Enter a valid number (e.g. 50000).") from exc
+    if val < 0:
+        raise ValueError(f"{field_label} cannot be negative.")
+    return val
+
+
+def _parse_int_override(raw: Any, field_label: str) -> Optional[int]:
+    """Parse integer or natural-language day/month overrides (e.g. 'Net 45', '60 days notice')."""
+    if raw is None or isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        val = raw
+    elif isinstance(raw, float):
+        val = int(round(raw))
+    else:
+        text = str(raw).strip()
+        if not text:
+            return None
+        match = _NUMERIC_TOKEN_RE.search(text)
+        if not match:
+            raise ValueError(f"Invalid {field_label} '{text}'. Enter a whole number.")
+        try:
+            val = int(round(Decimal(match.group(0).replace(",", ""))))
+        except InvalidOperation as exc:
+            raise ValueError(f"Invalid {field_label} '{text}'. Enter a whole number.") from exc
+    if val < 0:
+        raise ValueError(f"{field_label} cannot be negative.")
+    return val
+
+
+def _parse_bool_override(raw: Any) -> Optional[bool]:
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        return raw
+    text = str(raw).strip().lower()
+    if not text:
+        return None
+    if text in {"true", "yes", "y", "1", "on"}:
+        return True
+    if text in {"false", "no", "n", "0", "off"}:
+        return False
+    raise ValueError(f"Invalid Auto-Renewal value '{raw}'. Use Yes or No.")
+
+
+def _parse_billing_cycle_override(raw: Any) -> BillingCycle:
+    if isinstance(raw, BillingCycle):
+        return raw
+    text = str(raw or BillingCycle.ANNUAL.value).strip()
+    if not text:
+        return BillingCycle.ANNUAL
+    normalized = re.sub(r"[\s-]+", "_", text).upper()
+    aliases = {
+        "YEARLY": "ANNUAL",
+        "HALF_YEAR": "SEMI_ANNUAL",
+        "HALF_YEARLY": "SEMI_ANNUAL",
+        "BIANNUAL": "SEMI_ANNUAL",
+        "USAGE": "USAGE_BASED",
+        "ONETIME": "ONE_TIME",
+    }
+    normalized = aliases.get(normalized, normalized)
+    try:
+        return BillingCycle(normalized)
+    except ValueError as exc:
+        valid = ", ".join(c.value for c in BillingCycle)
+        raise ValueError(f"Invalid Billing Cycle '{text}'. Choose one of: {valid}.") from exc
+
+
 def generate_billing_config(
     deal_id: str,
     documents: list[ExtractedContractTerms],
@@ -321,65 +462,40 @@ def generate_billing_config(
     if human_overrides:
         terms.update(human_overrides)
 
-    ordered = sorted(documents, key=lambda d: d.doc_type.precedence_rank)
+    ordered = sorted(documents, key=_doc_sort_key)
     line_items = []
     for doc in reversed(ordered):
         if doc.line_items:
             line_items = doc.line_items
             break
 
-    raw_cycle = terms.get("billing_cycle", BillingCycle.ANNUAL.value)
-    billing_cycle = (
-        raw_cycle if isinstance(raw_cycle, BillingCycle) else BillingCycle(raw_cycle)
-    )
-    currency = str(terms.get("currency") or "USD").upper()
-    payment_terms_days = int(terms.get("payment_terms_days") or 30)
+    billing_cycle = _parse_billing_cycle_override(terms.get("billing_cycle"))
+    currency = str(terms.get("currency") or "USD").strip().upper() or "USD"
+    parsed_payment_terms = _parse_int_override(terms.get("payment_terms_days"), "Payment Terms")
+    payment_terms_days = parsed_payment_terms if parsed_payment_terms is not None else 30
 
-    tcv = Decimal(str(terms["total_contract_value"])) if terms.get("total_contract_value") is not None else None
-    arr = Decimal(str(terms["annual_recurring_revenue"])) if terms.get("annual_recurring_revenue") is not None else None
-    min_commit = (
-        Decimal(str(terms["minimum_annual_commitment"]))
-        if terms.get("minimum_annual_commitment") is not None
-        else None
-    )
+    tcv = _parse_decimal_override(terms.get("total_contract_value"), "Total Contract Value")
+    arr = _parse_decimal_override(terms.get("annual_recurring_revenue"), "Annual Revenue")
+    min_commit = _parse_decimal_override(terms.get("minimum_annual_commitment"), "Minimum Commitment")
+    auto_renew = _parse_bool_override(terms.get("auto_renew"))
+    renewal_notice_days = _parse_int_override(terms.get("renewal_notice_days"), "Renewal Notice")
+
+    raw_eff = terms.get("effective_date")
+    raw_end = terms.get("end_date")
+    effective_date = str(raw_eff).strip() or None if raw_eff is not None else None
+    end_date = str(raw_end).strip() or None if raw_end is not None else None
 
     primary_amount = tcv or arr or min_commit or Decimal("0")
     schedule: list[BillingScheduleEntry] = []
 
     if billing_cycle == BillingCycle.MONTHLY or billing_cycle == BillingCycle.USAGE_BASED:
-        monthly_amt = (primary_amount / Decimal("12")).quantize(Decimal("0.01"))
-        for month in range(1, 13):
-            schedule.append(
-                BillingScheduleEntry(
-                    period_index=month,
-                    label=f"Month {month} Invoice",
-                    amount=monthly_amt,
-                    currency=currency,
-                    payment_terms_days=payment_terms_days,
-                )
-            )
+        schedule = _split_even_with_remainder(primary_amount, 12, "Month", currency, payment_terms_days)
     elif billing_cycle == BillingCycle.QUARTERLY:
-        q_amt = (primary_amount / Decimal("4")).quantize(Decimal("0.01"))
-        for q in range(1, 5):
-            schedule.append(
-                BillingScheduleEntry(
-                    period_index=q,
-                    label=f"Quarter {q} Invoice",
-                    amount=q_amt,
-                    currency=currency,
-                    payment_terms_days=payment_terms_days,
-                )
-            )
+        schedule = _split_even_with_remainder(primary_amount, 4, "Quarter", currency, payment_terms_days)
+    elif billing_cycle == BillingCycle.SEMI_ANNUAL:
+        schedule = _split_even_with_remainder(primary_amount, 2, "Half-Year", currency, payment_terms_days)
     else:
-        schedule.append(
-            BillingScheduleEntry(
-                period_index=1,
-                label="Annual Upfront Invoice",
-                amount=primary_amount.quantize(Decimal("0.01")),
-                currency=currency,
-                payment_terms_days=payment_terms_days,
-            )
-        )
+        schedule = _split_even_with_remainder(primary_amount, 1, "Annual Upfront Invoice", currency, payment_terms_days)
 
     stripe_interval = {
         BillingCycle.MONTHLY: "month",
@@ -422,10 +538,10 @@ def generate_billing_config(
         currency=currency,
         billing_cycle=billing_cycle,
         payment_terms_days=payment_terms_days,
-        effective_date=terms.get("effective_date"),
-        end_date=terms.get("end_date"),
-        auto_renew=terms.get("auto_renew"),
-        renewal_notice_days=terms.get("renewal_notice_days"),
+        effective_date=effective_date,
+        end_date=end_date,
+        auto_renew=auto_renew,
+        renewal_notice_days=renewal_notice_days,
         total_contract_value=tcv,
         annual_recurring_revenue=arr,
         minimum_annual_commitment=min_commit,

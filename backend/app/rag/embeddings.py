@@ -12,6 +12,8 @@ import hashlib
 import logging
 import math
 import re
+import threading
+from collections import OrderedDict
 from typing import Optional
 
 from app.ai.genai_client import get_genai_client
@@ -64,15 +66,36 @@ def local_hash_embed(text: str, dim: int = 768) -> list[float]:
 class EmbeddingService:
     """Batched embedding wrapper with cache and zero-cost offline fallback."""
 
-    def __init__(self, use_live: bool = True) -> None:
+    def __init__(self, use_live: bool = True, max_cache_size: int = 512) -> None:
         settings = get_settings()
         self.model = settings.gemini_embedding_model
         self.dim = settings.rag_embedding_dim
         self.api_key = settings.gemini_api_key
         self.use_live = use_live and bool(self.api_key)
         self._client = None
-        self._cache: dict[tuple[str, str], list[float]] = {}
+        self._max_cache_size = max_cache_size
+        self._cache_lock = threading.Lock()
+        self._cache: OrderedDict[tuple[str, str], list[float]] = OrderedDict()
         self.last_backend: str = self.model if self.use_live else f"local-hash-{self.dim}"
+
+    @staticmethod
+    def _cache_key(backend: str, text: str) -> tuple[str, str]:
+        normalized = " ".join(text.split())
+        return (backend, hashlib.sha256(normalized.encode("utf-8")).hexdigest())
+
+    def _cache_get(self, key: tuple[str, str]) -> Optional[list[float]]:
+        with self._cache_lock:
+            vec = self._cache.get(key)
+            if vec is not None:
+                self._cache.move_to_end(key)
+            return vec
+
+    def _cache_put(self, key: tuple[str, str], vec: list[float]) -> None:
+        with self._cache_lock:
+            self._cache[key] = vec
+            self._cache.move_to_end(key)
+            while len(self._cache) > self._max_cache_size:
+                self._cache.popitem(last=False)
 
     def _get_client(self):
         return get_genai_client(api_key=self.api_key, timeout_ms=12000)
@@ -96,8 +119,8 @@ class EmbeddingService:
             missing_idx: list[int] = []
             missing_texts: list[str] = []
             for idx, txt in enumerate(texts):
-                key = (backend, hashlib.sha256(txt.encode("utf-8")).hexdigest())
-                cached = self._cache.get(key)
+                key = self._cache_key(backend, txt)
+                cached = self._cache_get(key)
                 if cached is not None:
                     results[idx] = cached
                 else:
@@ -124,8 +147,7 @@ class EmbeddingService:
                             vec = _l2_normalize([float(x) for x in emb.values])
                             orig_i = missing_idx[start + offset]
                             raw_txt = texts[orig_i]
-                            key = (backend, hashlib.sha256(raw_txt.encode("utf-8")).hexdigest())
-                            self._cache[key] = vec
+                            self._cache_put(self._cache_key(backend, raw_txt), vec)
                             results[orig_i] = vec
                 except Exception as exc:
                     logger.warning(
@@ -143,10 +165,10 @@ class EmbeddingService:
         self.last_backend = local_backend
         vectors: list[list[float]] = []
         for txt in texts:
-            key = (local_backend, hashlib.sha256(txt.encode("utf-8")).hexdigest())
-            cached = self._cache.get(key)
+            key = self._cache_key(local_backend, txt)
+            cached = self._cache_get(key)
             if cached is None:
                 cached = local_hash_embed(txt, dim=self.dim)
-                self._cache[key] = cached
+                self._cache_put(key, cached)
             vectors.append(cached)
         return vectors, local_backend

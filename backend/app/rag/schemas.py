@@ -59,6 +59,8 @@ class RagAnswerResponse(BaseModel):
     cache_hit: bool = False
     citation_grounded: bool = True
     invalid_citations: list[int] = Field(default_factory=list)
+    claim_support_rate: float = 1.0
+    unsupported_claims: list[str] = Field(default_factory=list)
 
 
 class RagIndexStats(BaseModel):

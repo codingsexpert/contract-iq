@@ -67,22 +67,42 @@ export default function Topbar({
           />
         </div>
 
-        <select
-          className="demoSelect"
-          value={isSampleDeal ? activeDealId : ""}
-          onChange={(e) => {
-            if (e.target.value) onSelectSample(e.target.value);
-          }}
-          disabled={isLoadingDeal}
-          aria-label="Sample deal"
-        >
-          {!isSampleDeal && <option value="">Uploaded Deal</option>}
-          {samples.map((s) => (
-            <option key={s.deal_id} value={s.deal_id}>
-              {s.title}
-            </option>
-          ))}
-        </select>
+        <div className="selectWrap">
+          <select
+            className="demoSelect"
+            value={isSampleDeal ? activeDealId : ""}
+            onChange={(e) => {
+              if (e.target.value) onSelectSample(e.target.value);
+            }}
+            disabled={isLoadingDeal}
+            aria-label="Select deal"
+          >
+            {!isSampleDeal && (
+              <option value="">
+                {customerName ? `${customerName} (Uploaded)` : "Uploaded Deal"}
+              </option>
+            )}
+            {samples.map((s) => (
+              <option key={s.deal_id} value={s.deal_id}>
+                {s.title}
+              </option>
+            ))}
+          </select>
+          <svg
+            className="selectChevron"
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </div>
 
         <span className="topbarSep" aria-hidden="true" />
 

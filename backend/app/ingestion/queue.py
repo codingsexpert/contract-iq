@@ -116,7 +116,7 @@ class AsyncIngestionQueue:
         if sync:
             return _execute()
         self._pool.submit(_execute)
-        return job
+        return dict(job)
 
     def get_job(self, job_id: str) -> Optional[dict[str, Any]]:
         return self._store.get_job(job_id)
@@ -125,7 +125,7 @@ class AsyncIngestionQueue:
         return self._store.list_jobs(limit=limit)
 
     def list_dlq(self, limit: int = 30) -> list[dict[str, Any]]:
-        return [j for j in self._store.list_jobs(limit=limit * 2) if j["status"] == "DEAD_LETTER"][:limit]
+        return self._store.list_dlq_jobs(limit=limit)
 
 
 _QUEUE_INSTANCE: Optional[AsyncIngestionQueue] = None

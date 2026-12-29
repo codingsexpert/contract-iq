@@ -57,7 +57,11 @@ def compute_row_hash(
 
 def stamp_audit_entry(entry: dict[str, Any], previous_entries: list[dict[str, Any]]) -> dict[str, Any]:
     """Attach `seq`, `prev_hash`, and `row_hash` to a new audit log entry."""
-    seq = len(previous_entries) + 1
+    seq = (
+        max(int(e.get("seq", idx)) for idx, e in enumerate(previous_entries, start=1)) + 1
+        if previous_entries
+        else 1
+    )
     prev_hash = (
         str(previous_entries[-1].get("row_hash"))
         if previous_entries and previous_entries[-1].get("row_hash")
@@ -98,9 +102,18 @@ def verify_audit_chain(deal_id: str, entries: list[dict[str, Any]]) -> AuditChai
         row_prev = str(row.get("prev_hash", ""))
         row_hash = str(row.get("row_hash", ""))
 
-        # Legacy unhashed rows from remote DB fallback are tolerated explicitly.
+        # Only explicitly tagged legacy remote rows may omit hash fields.
         if not row_hash and not row_prev:
-            continue
+            if row.get("legacy_unhashed") is True:
+                continue
+            return AuditChainVerification(
+                deal_id=deal_id,
+                valid=False,
+                entries_checked=idx,
+                head_hash=expected_prev,
+                broken_at_seq=idx,
+                reason=f"Missing SHA-256 hash fields at seq {idx} (possible tampering/blanking).",
+            )
 
         if row_seq != idx:
             return AuditChainVerification(

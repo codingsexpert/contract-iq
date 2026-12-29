@@ -192,6 +192,8 @@ export interface RagAnswerResponse {
   cache_hit?: boolean;
   citation_grounded?: boolean;
   invalid_citations?: number[];
+  claim_support_rate?: number;
+  unsupported_claims?: string[];
 }
 
 export interface CalibratedFieldScore {
@@ -312,4 +314,74 @@ export interface FeedbackStats {
   by_field: Record<string, number>;
   by_doc_type: Record<string, number>;
   active_few_shot_enabled: boolean;
+}
+
+export interface AgentToolTrace {
+  step: number;
+  tool: string;
+  arguments: Record<string, unknown>;
+  status: "OK" | "ERROR";
+  latency_ms: number;
+  summary: string;
+  result_preview: string;
+}
+
+export interface AgentCitation {
+  index: number;
+  deal_id: string;
+  doc: string;
+  page: number;
+  score: number;
+  excerpt: string;
+}
+
+export interface ProposedAction {
+  id: string;
+  label: string;
+  action_type: "DOWNLOAD_MEMO_PDF" | "PREVIEW_STRIPE_SYNC" | "OPEN_FINANCE_TAB";
+  deal_id: string | null;
+  description: string;
+  requires_human_approval: boolean;
+}
+
+export interface AgentMetric {
+  label: string;
+  value: string;
+  tone: "neutral" | "accent" | "success" | "warning" | "danger";
+  sublabel?: string | null;
+}
+
+export interface AgentSection {
+  title: string;
+  category: string;
+  severity: "CRITICAL" | "WARNING" | "OK" | "INFO";
+  summary: string;
+  items: string[];
+  recommendation?: string | null;
+}
+
+export interface AgentStructuredReport {
+  overall_status: "CRITICAL" | "NEEDS_REVIEW" | "WARNING" | "OK";
+  executive_summary: string;
+  key_metrics: AgentMetric[];
+  sections: AgentSection[];
+  next_steps: string[];
+  note?: string | null;
+  grounding_checks?: string[];
+}
+
+export interface CopilotAgentResponse {
+  question: string;
+  deal_id: string | null;
+  answer: string;
+  structured_report?: AgentStructuredReport | null;
+  mode: "gemini_tool_calling" | "deterministic_planner";
+  model_used: string;
+  steps_taken: number;
+  max_steps: number;
+  latency_ms: number;
+  prompt_injection_flagged: boolean;
+  tool_trace: AgentToolTrace[];
+  citations: AgentCitation[];
+  proposed_actions: ProposedAction[];
 }

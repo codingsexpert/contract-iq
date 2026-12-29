@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ClauseEvidence, ExtractedContractTerms } from "@/types/contract";
 
 interface PdfViewerProps {
@@ -25,6 +25,19 @@ const RANK_ORDER: Record<string, number> = {
 
 const ZOOM_STEPS = [75, 100, 125, 150];
 
+function buildPageUrl(
+  apiUrl: string,
+  dealId: string,
+  isSampleDeal: boolean,
+  filename: string,
+  page: number,
+): string {
+  const base = isSampleDeal ? "samples" : "deals";
+  return `${apiUrl}/api/v1/${base}/${encodeURIComponent(dealId)}/page/${encodeURIComponent(
+    filename,
+  )}/${page}`;
+}
+
 export default function PdfViewer({
   apiUrl,
   dealId,
@@ -38,12 +51,19 @@ export default function PdfViewer({
   onSelectPage,
 }: PdfViewerProps) {
   const [zoom, setZoom] = useState(100);
-  const [imgLoaded, setImgLoaded] = useState(false);
-  const [imgError, setImgError] = useState(false);
+  // Track loaded/errored URL directly instead of resetting booleans in useEffect
+  // (avoids the classic Safari/Chrome race where cached onLoad fires before effect resets state).
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
+  const [errorUrl, setErrorUrl] = useState<string | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
   const highlightRef = useRef<HTMLDivElement | null>(null);
 
-  const rankedDocs = [...documents].sort(
-    (a, b) => (RANK_ORDER[a.doc_type] ?? 4) - (RANK_ORDER[b.doc_type] ?? 4)
+  const rankedDocs = useMemo(
+    () =>
+      [...documents].sort(
+        (a, b) => (RANK_ORDER[a.doc_type] ?? 4) - (RANK_ORDER[b.doc_type] ?? 4),
+      ),
+    [documents],
   );
   const activeDocObj = documents.find((d) => d.source_doc_id === activeFilename);
   const totalPages = Math.max(1, activeDocObj?.page_count ?? 1);
@@ -56,19 +76,49 @@ export default function PdfViewer({
     highlight.bbox_norm !== null;
 
   const pageImageUrl = activeFilename
-    ? isSampleDeal
-      ? `${apiUrl}/api/v1/samples/${encodeURIComponent(dealId)}/page/${encodeURIComponent(
-          activeFilename
-        )}/${activePage}`
-      : `${apiUrl}/api/v1/deals/${encodeURIComponent(dealId)}/page/${encodeURIComponent(
-          activeFilename
-        )}/${activePage}`
+    ? buildPageUrl(apiUrl, dealId, isSampleDeal, activeFilename, activePage)
     : null;
 
+  const imgLoaded = Boolean(pageImageUrl) && loadedUrl === pageImageUrl;
+  const imgError = Boolean(pageImageUrl) && errorUrl === pageImageUrl;
+
+  // Handle already-cached images whose onLoad won't re-fire on Safari/Chrome
   useEffect(() => {
-    setImgLoaded(false);
-    setImgError(false);
+    if (!pageImageUrl) return;
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      setLoadedUrl(pageImageUrl);
+    }
   }, [pageImageUrl]);
+
+  // Prefetch sibling contract doc first pages + adjacent pages so switching tabs is instant
+  useEffect(() => {
+    if (!dealId || documents.length === 0) return;
+    const urls = new Set<string>();
+    for (const doc of documents) {
+      if (doc.source_doc_id !== activeFilename) {
+        urls.add(buildPageUrl(apiUrl, dealId, isSampleDeal, doc.source_doc_id, 1));
+      }
+    }
+    if (activeFilename && activePage + 1 <= totalPages) {
+      urls.add(buildPageUrl(apiUrl, dealId, isSampleDeal, activeFilename, activePage + 1));
+    }
+    if (activeFilename && activePage - 1 >= 1) {
+      urls.add(buildPageUrl(apiUrl, dealId, isSampleDeal, activeFilename, activePage - 1));
+    }
+    const imgs: HTMLImageElement[] = [];
+    urls.forEach((u) => {
+      const pre = new Image();
+      pre.decoding = "async";
+      pre.src = u;
+      imgs.push(pre);
+    });
+    return () => {
+      imgs.forEach((im) => {
+        im.src = "";
+      });
+    };
+  }, [apiUrl, dealId, isSampleDeal, documents, activeFilename, activePage, totalPages]);
 
   useEffect(() => {
     if (showHighlight && imgLoaded && highlightRef.current) {
@@ -147,6 +197,15 @@ export default function PdfViewer({
         >
           +
         </button>
+        {zoom !== 100 && (
+          <button
+            className="textBtn"
+            style={{ fontSize: 11.5, padding: "0 4px" }}
+            onClick={() => setZoom(100)}
+          >
+            Reset
+          </button>
+        )}
         <span className="toolbarSep" />
         <button
           className="toolBtn"
@@ -179,17 +238,25 @@ export default function PdfViewer({
             style={{
               width: `${Math.round((640 * zoom) / 100)}px`,
               maxWidth: zoom === 100 ? "100%" : "none",
+              minHeight: imgLoaded ? undefined : 380,
             }}
           >
-            {!imgLoaded && <div className="pdfSkeleton">Rendering PDF page...</div>}
+            {!imgLoaded && <div className="pdfSkeletonOverlay">Rendering PDF page...</div>}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
+              ref={imgRef}
               key={pageImageUrl}
               src={pageImageUrl}
               alt={`${activeFilename} page ${activePage}`}
-              onLoad={() => setImgLoaded(true)}
-              onError={() => setImgError(true)}
-              style={{ display: imgLoaded ? "block" : "none" }}
+              loading="eager"
+              fetchPriority="high"
+              decoding="async"
+              onLoad={() => setLoadedUrl(pageImageUrl)}
+              onError={() => setErrorUrl(pageImageUrl)}
+              style={{
+                opacity: imgLoaded ? 1 : 0,
+                transition: "opacity 0.14s ease",
+              }}
             />
             {imgLoaded && showHighlight && highlight?.bbox_norm && (
               <div
@@ -200,11 +267,11 @@ export default function PdfViewer({
                   top: `${Math.max(0, highlight.bbox_norm.y0 * 100 - 0.25)}%`,
                   width: `${Math.min(
                     100,
-                    Math.max((highlight.bbox_norm.x1 - highlight.bbox_norm.x0) * 100 + 0.6, 3)
+                    Math.max((highlight.bbox_norm.x1 - highlight.bbox_norm.x0) * 100 + 0.6, 3),
                   )}%`,
                   height: `${Math.max(
                     (highlight.bbox_norm.y1 - highlight.bbox_norm.y0) * 100 + 0.5,
-                    1.8
+                    1.8,
                   )}%`,
                 }}
               />
@@ -226,7 +293,7 @@ export default function PdfViewer({
           <span>
             {highlight
               ? `Page ${highlight.page_number} · ${Math.round(
-                  highlight.confidence * 100
+                  highlight.confidence * 100,
                 )}% confidence`
               : "Click any term or conflict on the right"}
           </span>

@@ -24,55 +24,91 @@ from app.db.repository import (
     persist_deal_snapshot_async,
 )
 from app.graph.workflow import build_contract_workflow
-from app.guardrails import enforce_page_limit, enforce_rate_limit, validate_pdf_upload
+from app.guardrails import (
+    enforce_page_limit,
+    enforce_rate_limit,
+    read_upload_capped,
+    sanitize_actor,
+    sanitize_deal_id,
+    sanitize_filename,
+    validate_override_payload,
+    validate_pdf_upload,
+)
+from starlette.concurrency import run_in_threadpool
 from app.parser.pdf_parser import render_page_to_png_bytes
 from app.rag.store import get_clause_store
 from app.schemas.validation import DealAnalysisResponse
+from app.validators.engine import generate_billing_config
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["analysis"])
 
 # Shared in-memory graph + bounded PDF/deal caches (prevents unbounded RAM growth on Cloud Run).
 _workflow = build_contract_workflow()
+_CACHE_LOCK = threading.RLock()
 _MAX_CACHED_THREADS = 25
+_MAX_CACHED_BYTES = 128 * 1024 * 1024  # 128 MB hard byte budget
+_MAX_CACHED_PNG_PAGES = 64
 _CACHE_TTL_SECONDS = 3600
 _UPLOADED_PDF_CACHE: OrderedDict[str, tuple[float, dict[str, bytes]]] = OrderedDict()
+_UPLOADED_PNG_CACHE: OrderedDict[tuple[str, str, int], bytes] = OrderedDict()
 _THREAD_TO_DEAL_ID: dict[str, str] = {}
 _THREAD_DECISIONS: dict[str, tuple[str, dict[str, Any], DealAnalysisResponse]] = {}
 
 
 def _evict_thread(thread_id: str) -> None:
-    _UPLOADED_PDF_CACHE.pop(thread_id, None)
-    _THREAD_DECISIONS.pop(thread_id, None)
-    deal_id = _THREAD_TO_DEAL_ID.pop(thread_id, None)
-    if deal_id:
-        from app.api.deals import _DEAL_STORE, _SAMPLE_CATALOG
+    with _CACHE_LOCK:
+        _UPLOADED_PDF_CACHE.pop(thread_id, None)
+        _THREAD_DECISIONS.pop(thread_id, None)
+        stale_png_keys = [k for k in _UPLOADED_PNG_CACHE if k[0] == thread_id]
+        for k in stale_png_keys:
+            _UPLOADED_PNG_CACHE.pop(k, None)
+        deal_id = _THREAD_TO_DEAL_ID.pop(thread_id, None)
+        # Drop LangGraph MemorySaver checkpoint bytes so evicted threads free RAM
+        cp = getattr(_workflow, "checkpointer", None)
+        if cp is not None and hasattr(cp, "delete_thread"):
+            try:
+                cp.delete_thread(thread_id)
+            except Exception as exc:
+                logger.debug("Checkpointer delete_thread skipped for %s: %s", thread_id, exc)
+        # Only evict from _DEAL_STORE when no newer thread still maps to the same deal_id
+        if deal_id and deal_id not in _THREAD_TO_DEAL_ID.values():
+            from app.api.deals import _DEAL_STORE, _SAMPLE_CATALOG, _STORE_LOCK
 
-        if all(m.deal_id != deal_id for m in _SAMPLE_CATALOG):
-            _DEAL_STORE.pop(deal_id, None)
+            if all(m.deal_id != deal_id for m in _SAMPLE_CATALOG):
+                with _STORE_LOCK:
+                    _DEAL_STORE.pop(deal_id, None)
+
+
+def _cached_total_bytes_locked() -> int:
+    return sum(len(b) for _, fdict in _UPLOADED_PDF_CACHE.values() for b in fdict.values())
 
 
 def _prune_pdf_cache() -> None:
     now = time.monotonic()
-    expired = [k for k, (ts, _) in _UPLOADED_PDF_CACHE.items() if (now - ts) > _CACHE_TTL_SECONDS]
-    for k in expired:
-        _evict_thread(k)
-    while len(_UPLOADED_PDF_CACHE) > _MAX_CACHED_THREADS:
-        oldest_key = next(iter(_UPLOADED_PDF_CACHE))
-        _evict_thread(oldest_key)
+    with _CACHE_LOCK:
+        expired = [k for k, (ts, _) in _UPLOADED_PDF_CACHE.items() if (now - ts) > _CACHE_TTL_SECONDS]
+        for k in expired:
+            _evict_thread(k)
+        while len(_UPLOADED_PDF_CACHE) > _MAX_CACHED_THREADS or (
+            len(_UPLOADED_PDF_CACHE) > 1 and _cached_total_bytes_locked() > _MAX_CACHED_BYTES
+        ):
+            oldest_key = next(iter(_UPLOADED_PDF_CACHE))
+            _evict_thread(oldest_key)
 
 
 def _store_pdf_cache(thread_id: str, files: dict[str, bytes], deal_id: Optional[str] = None) -> None:
-    _UPLOADED_PDF_CACHE[thread_id] = (time.monotonic(), files)
-    _UPLOADED_PDF_CACHE.move_to_end(thread_id)
-    if deal_id:
-        _THREAD_TO_DEAL_ID[thread_id] = deal_id
-    _prune_pdf_cache()
+    with _CACHE_LOCK:
+        _UPLOADED_PDF_CACHE[thread_id] = (time.monotonic(), files)
+        _UPLOADED_PDF_CACHE.move_to_end(thread_id)
+        if deal_id:
+            _THREAD_TO_DEAL_ID[thread_id] = deal_id
+        _prune_pdf_cache()
 
 
 class ApprovalRequest(BaseModel):
     action: str = Field(default="APPROVE", pattern="^(APPROVE|REJECT)$")
-    approved_by: str = "finance-reviewer"
+    approved_by: str = Field(default="finance-reviewer", max_length=120)
     overrides: Optional[dict[str, Any]] = None
 
 
@@ -93,31 +129,43 @@ async def analyze_deal(
     cache_entry: dict[str, bytes] = {}
     for upload in files:
         filename = upload.filename or "contract.pdf"
-        data = await upload.read()
+        data = await read_upload_capped(upload, max_mb=settings.max_pdf_size_mb)
         validate_pdf_upload(data, filename, max_mb=settings.max_pdf_size_mb)
         try:
-            with pymupdf.open(stream=data, filetype="pdf") as pdf:
-                page_count = pdf.page_count
+            def _count_pages(blob: bytes) -> int:
+                with pymupdf.open(stream=blob, filetype="pdf") as pdf:
+                    return pdf.page_count
+
+            page_count = await run_in_threadpool(_count_pages, data)
         except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"Corrupt PDF '{filename}': {exc}") from exc
+            raise HTTPException(status_code=422, detail=f"Corrupt PDF '{filename}'.") from exc
         enforce_page_limit(page_count, filename, max_pages=settings.max_pdf_pages)
         raw_files.append((filename, data))
         cache_entry[filename] = data
 
-    resolved_deal_id = deal_id.strip() or f"deal-{uuid.uuid4().hex[:8]}"
+    cleaned_deal_id = sanitize_deal_id(deal_id)
+    from app.api.deals import _SAMPLE_CATALOG
+
+    if cleaned_deal_id and any(m.deal_id == cleaned_deal_id for m in _SAMPLE_CATALOG):
+        raise HTTPException(status_code=400, detail=f"deal_id '{cleaned_deal_id}' is reserved for a sample deal.")
+    resolved_deal_id = cleaned_deal_id or f"deal-{uuid.uuid4().hex[:8]}"
     thread_id = f"{resolved_deal_id}-{uuid.uuid4().hex[:6]}"
-    _store_pdf_cache(thread_id, cache_entry, deal_id=resolved_deal_id)
     config = {"configurable": {"thread_id": thread_id}}
 
     try:
-        result = _workflow.invoke(
+        result = await run_in_threadpool(
+            _workflow.invoke,
             {"deal_id": resolved_deal_id, "raw_files": raw_files},
-            config=config,
+            config,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"Analysis pipeline failed: {exc}") from exc
+        logger.exception("Analysis pipeline failed for %s", resolved_deal_id)
+        raise HTTPException(status_code=500, detail="Analysis pipeline failed.") from exc
+
+    # Store PDF bytes only after analysis succeeds so failed uploads never evict valid deals
+    _store_pdf_cache(thread_id, cache_entry, deal_id=resolved_deal_id)
 
     persist_audit_log_async(
         deal_id=resolved_deal_id,
@@ -189,19 +237,27 @@ async def analyze_deal_stream(
     raw_files: list[tuple[str, bytes]] = []
     cache_entry: dict[str, bytes] = {}
     for upload in files:
-        filename = upload.filename or "contract.pdf"
-        data = await upload.read()
+        filename = sanitize_filename(upload.filename or "contract.pdf")
+        data = await read_upload_capped(upload, max_mb=settings.max_pdf_size_mb)
         validate_pdf_upload(data, filename, max_mb=settings.max_pdf_size_mb)
         try:
-            with pymupdf.open(stream=data, filetype="pdf") as pdf:
-                page_count = pdf.page_count
+            def _count_pages(blob: bytes) -> int:
+                with pymupdf.open(stream=blob, filetype="pdf") as pdf:
+                    return pdf.page_count
+
+            page_count = await run_in_threadpool(_count_pages, data)
         except Exception as exc:
-            raise HTTPException(status_code=422, detail=f"Corrupt PDF '{filename}': {exc}") from exc
+            raise HTTPException(status_code=422, detail=f"Corrupt PDF '{filename}'.") from exc
         enforce_page_limit(page_count, filename, max_pages=settings.max_pdf_pages)
         raw_files.append((filename, data))
         cache_entry[filename] = data
 
-    resolved_deal_id = deal_id.strip() or f"deal-{uuid.uuid4().hex[:8]}"
+    cleaned_deal_id = sanitize_deal_id(deal_id)
+    from app.api.deals import _SAMPLE_CATALOG
+
+    if cleaned_deal_id and any(m.deal_id == cleaned_deal_id for m in _SAMPLE_CATALOG):
+        raise HTTPException(status_code=400, detail=f"deal_id '{cleaned_deal_id}' is reserved for a sample deal.")
+    resolved_deal_id = cleaned_deal_id or f"deal-{uuid.uuid4().hex[:8]}"
     thread_id = f"{resolved_deal_id}-{uuid.uuid4().hex[:6]}"
     _store_pdf_cache(thread_id, cache_entry, deal_id=resolved_deal_id)
     config = {"configurable": {"thread_id": thread_id}}
@@ -323,47 +379,149 @@ async def analyze_deal_stream(
 
 
 @router.get("/deals/{thread_id}/page/{filename}/{page_number}")
-async def get_uploaded_pdf_page_image(
+def get_uploaded_pdf_page_image(
     thread_id: str,
     filename: str,
     page_number: int,
 ) -> Response:
-    """Render a 1-indexed page of a user-uploaded PDF to PNG for bbox highlighting."""
+    """Render a 1-indexed page of a user-uploaded PDF to PNG (LRU + browser cached)."""
     if "/" in filename or "\\" in filename or ".." in filename:
         raise HTTPException(status_code=400, detail="Invalid filename.")
     _prune_pdf_cache()
-    cached = _UPLOADED_PDF_CACHE.get(thread_id)
-    if cached is None or filename not in cached[1]:
+    png_key = (thread_id, filename, page_number)
+    with _CACHE_LOCK:
+        cached_png = _UPLOADED_PNG_CACHE.get(png_key)
+        if cached_png is not None:
+            _UPLOADED_PNG_CACHE.move_to_end(png_key)
+            return Response(
+                content=cached_png,
+                media_type="image/png",
+                headers={"Cache-Control": "private, max-age=3600"},
+            )
+        cached = _UPLOADED_PDF_CACHE.get(thread_id)
+        pdf_bytes = cached[1].get(filename) if cached is not None else None
+    if pdf_bytes is None:
         raise HTTPException(status_code=404, detail="Uploaded PDF page not found in cache.")
-    _, cache_entry = cached
     try:
-        png_bytes = render_page_to_png_bytes(cache_entry[filename], page_number=page_number, dpi=150)
+        png_bytes = render_page_to_png_bytes(pdf_bytes, page_number=page_number, dpi=150)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return Response(content=png_bytes, media_type="image/png")
+    with _CACHE_LOCK:
+        _UPLOADED_PNG_CACHE[png_key] = png_bytes
+        _UPLOADED_PNG_CACHE.move_to_end(png_key)
+        while len(_UPLOADED_PNG_CACHE) > _MAX_CACHED_PNG_PAGES:
+            _UPLOADED_PNG_CACHE.popitem(last=False)
+    return Response(
+        content=png_bytes,
+        media_type="image/png",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
 
 
 @router.post("/deals/{thread_id}/approve", response_model=DealAnalysisResponse)
-async def approve_deal(thread_id: str, payload: ApprovalRequest) -> DealAnalysisResponse:
-    """Resume a paused LangGraph HITL review thread and emit final BillingConfig."""
-    new_overrides = payload.overrides or {}
-    prior = _THREAD_DECISIONS.get(thread_id)
+def approve_deal(request: Request, thread_id: str, payload: ApprovalRequest) -> DealAnalysisResponse:
+    """Resume a paused LangGraph HITL review thread (or re-approve edited terms)."""
+    enforce_rate_limit(request, "decision", max_requests=get_settings().decision_rate_limit_per_min)
+    new_overrides = validate_override_payload(payload.overrides)
+    actor = sanitize_actor(payload.approved_by)
+    sanitized_payload = payload.model_copy(update={"approved_by": actor, "overrides": new_overrides or None})
+    with _CACHE_LOCK:
+        prior = _THREAD_DECISIONS.get(thread_id)
     if prior is not None:
         prior_action, prior_overrides, prior_resp = prior
         if prior_action == payload.action and prior_overrides == new_overrides:
             return prior_resp
 
     config = {"configurable": {"thread_id": thread_id}}
+    result: dict[str, Any]
     try:
-        result = _workflow.invoke(
-            Command(resume=payload.model_dump()),
-            config=config,
-        )
+        snapshot = _workflow.get_state(config)
+        has_values = bool(getattr(snapshot, "values", None))
+        is_paused = bool(getattr(snapshot, "next", ()))
+        if has_values and is_paused:
+            result = _workflow.invoke(
+                Command(resume=sanitized_payload.model_dump()),
+                config=config,
+            )
+        elif has_values and not is_paused:
+            # Thread already reached END; support Re-Approve Changes on edited terms.
+            saved = dict(snapshot.values)
+            action = sanitized_payload.action.upper()
+            if action == "REJECT":
+                saved["status"] = "REJECTED"
+                saved["billing_config"] = None
+            else:
+                saved["billing_config"] = generate_billing_config(
+                    deal_id=saved["deal_id"],
+                    documents=saved["extracted_docs"],
+                    validation=saved["validation"],
+                    human_overrides=new_overrides or None,
+                    approved_by=actor,
+                )
+                saved["status"] = "APPROVED"
+            result = saved
+        else:
+            # Fallback if in-memory checkpointer was reset (e.g. server reload).
+            from app.api.deals import _DEAL_STORE, _STORE_LOCK
+
+            with _CACHE_LOCK:
+                mapped_deal_id = _THREAD_TO_DEAL_ID.get(thread_id)
+            candidate_ids = [cid for cid in (mapped_deal_id, thread_id.rsplit("-", 1)[0]) if cid]
+            fallback = None
+            with _STORE_LOCK:
+                for cid in candidate_ids:
+                    if cid in _DEAL_STORE:
+                        fallback = _DEAL_STORE[cid]
+                        break
+            if fallback is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Review session expired. Please re-upload the PDF and try again.",
+                )
+            action = sanitized_payload.action.upper()
+            billing_cfg_fb = None
+            if action == "REJECT":
+                status_fb = "REJECTED"
+            else:
+                billing_cfg_fb = generate_billing_config(
+                    deal_id=fallback["deal_id"],
+                    documents=fallback["documents"],
+                    validation=fallback["validation"],
+                    human_overrides=new_overrides or None,
+                    approved_by=actor,
+                )
+                status_fb = "APPROVED"
+            result = {
+                "deal_id": fallback["deal_id"],
+                "status": status_fb,
+                "extracted_docs": fallback["documents"],
+                "validation": fallback["validation"],
+                "billing_config": billing_cfg_fb,
+                "retry_count": 0,
+                "models_used": [],
+            }
+    except HTTPException:
+        raise
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Review thread not found.") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
-        raise HTTPException(status_code=404, detail=f"Review thread error: {exc}") from exc
+        logger.exception("approve_deal failed for thread %s", thread_id)
+        raise HTTPException(status_code=500, detail="Failed to apply approval decision.") from exc
 
     status = result.get("status", "APPROVED")
     billing_cfg = result.get("billing_config")
+    from app.api.deals import _DEAL_STORE, _STORE_LOCK
+
+    with _STORE_LOCK:
+        _DEAL_STORE[result["deal_id"]] = {
+            "deal_id": result["deal_id"],
+            "documents": result.get("extracted_docs", []),
+            "validation": result["validation"],
+            "status": status,
+            "billing_config": billing_cfg,
+        }
     if new_overrides:
         fb_store = get_feedback_store()
         resolved_before = result["validation"].resolved_terms
@@ -375,12 +533,12 @@ async def approve_deal(thread_id: str, payload: ApprovalRequest) -> DealAnalysis
                     field_name=k,
                     model_value=old_val,
                     corrected_value=new_val,
-                    actor=payload.approved_by,
+                    actor=actor,
                 )
     persist_audit_log_async(
         deal_id=result["deal_id"],
-        action=payload.action,
-        actor=payload.approved_by,
+        action=sanitized_payload.action,
+        actor=actor,
         note=f"HITL decision: {status}.",
     )
     if billing_cfg is not None:

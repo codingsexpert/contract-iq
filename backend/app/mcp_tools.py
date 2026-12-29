@@ -2,14 +2,28 @@
 
 from __future__ import annotations
 
+from datetime import date
+from decimal import Decimal
 from typing import Any, Optional
 
 from app.ai.anomaly import detect_deal_anomalies
 from app.ai.calibration import calibrate_deal
 from app.ai.semantic_diff import compute_semantic_diff
-from app.api.deals import _DEAL_STORE, _SAMPLE_CATALOG, _build_grounded_sample_docs
+from app.api.deals import _AUDIT_STORE, _DEAL_STORE, _SAMPLE_CATALOG, _build_grounded_sample_docs
+from app.finance.lineage import build_deal_lineage
+from app.finance.prorata import (
+    RampRequest,
+    UsageSimulationRequest,
+    UsageTierBracket,
+    compute_multi_year_ramp,
+    default_prorata_for_validation,
+    simulate_usage_invoice,
+)
+from app.finance.renewal_radar import build_renewal_radar
 from app.graph.multi_agent import run_multi_agent_review
 from app.rag.chat import answer_contract_question
+from app.security.audit_ledger import verify_audit_chain as verify_chain_integrity
+from app.storage.local_store import get_local_store
 from app.validators.engine import validate_and_reconcile_deal
 
 
@@ -141,6 +155,98 @@ def run_multi_agent_audit(deal_id: str) -> dict[str, Any]:
     return run_multi_agent_review(deal_id, docs, validation=val).model_dump(mode="json")
 
 
+def simulate_prorata(
+    deal_id: str,
+    amendment_effective_date: Optional[str] = None,
+    old_annual_amount: Optional[float] = None,
+    new_annual_amount: Optional[float] = None,
+) -> dict[str, Any]:
+    """Calculate exact Decimal day-count pro-rata mid-term amendment billing for a deal."""
+    _, val = _get_docs_and_validation(deal_id)
+    eff_dt = date.fromisoformat(amendment_effective_date) if amendment_effective_date else None
+    old_amt = Decimal(str(old_annual_amount)) if old_annual_amount is not None else None
+    new_amt = Decimal(str(new_annual_amount)) if new_annual_amount is not None else None
+    return default_prorata_for_validation(
+        val,
+        amendment_effective_date=eff_dt,
+        old_annual_amount=old_amt,
+        new_annual_amount=new_amt,
+    ).model_dump(mode="json")
+
+
+def simulate_ramp(
+    base_annual_amount: float = 50000.0,
+    years: int = 3,
+    annual_uplift_percent: float = 5.0,
+    billing_cycle: str = "ANNUAL",
+    currency: str = "USD",
+) -> dict[str, Any]:
+    """Generate a multi-year SaaS ramp schedule with compounding annual uplift."""
+    cycle = billing_cycle.upper() if billing_cycle.upper() in {"ANNUAL", "QUARTERLY", "MONTHLY"} else "ANNUAL"
+    req = RampRequest(
+        base_annual_amount=Decimal(str(base_annual_amount)),
+        years=max(1, min(10, int(years))),
+        annual_uplift_percent=Decimal(str(annual_uplift_percent)),
+        billing_cycle=cycle,  # type: ignore[arg-type]
+        currency=currency.upper(),
+    )
+    return compute_multi_year_ramp(req).model_dump(mode="json")
+
+
+def simulate_usage(
+    units_consumed: int = 250000,
+    model: str = "GRADUATED",
+    minimum_commitment: float = 0.0,
+    currency: str = "USD",
+    tiers: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
+    """Simulate graduated or volume tiered usage billing with minimum commitment true-up."""
+    mode = "VOLUME" if str(model).upper() == "VOLUME" else "GRADUATED"
+    parsed_tiers = [
+        UsageTierBracket(
+            min_units=int(t.get("min_units", 0)),
+            max_units=int(t["max_units"]) if t.get("max_units") is not None else None,
+            unit_price=Decimal(str(t.get("unit_price", "0.01"))),
+        )
+        for t in (tiers or [])
+    ]
+    req = UsageSimulationRequest(
+        units_consumed=max(0, int(units_consumed)),
+        model=mode,  # type: ignore[arg-type]
+        minimum_commitment=Decimal(str(minimum_commitment)),
+        tiers=parsed_tiers,
+        currency=currency.upper(),
+    )
+    return simulate_usage_invoice(req).model_dump(mode="json")
+
+
+def get_document_lineage(deal_id: str) -> dict[str, Any]:
+    """Return document precedence hierarchy and cross-reference lineage graph for a deal."""
+    docs, _ = _get_docs_and_validation(deal_id)
+    return build_deal_lineage(deal_id=deal_id, documents=docs).model_dump(mode="json")
+
+
+def get_renewal_radar(as_of_date: Optional[str] = None) -> dict[str, Any]:
+    """Scan all portfolio deals for approaching 30/60/90-day auto-renewal notice deadlines."""
+    portfolio = []
+    seen: set[str] = set()
+    for meta in _SAMPLE_CATALOG:
+        _, val = _get_docs_and_validation(meta.deal_id)
+        portfolio.append((meta.deal_id, val))
+        seen.add(meta.deal_id)
+    for other_id, entry in _DEAL_STORE.items():
+        if other_id not in seen:
+            portfolio.append((other_id, entry["validation"]))
+    ref_date = date.fromisoformat(as_of_date) if as_of_date else None
+    return build_renewal_radar(portfolio, as_of=ref_date).model_dump(mode="json")
+
+
+def verify_audit_chain(deal_id: str) -> dict[str, Any]:
+    """Cryptographically verify the SHA-256 hash-chained audit ledger for a deal."""
+    entries = _AUDIT_STORE.get(deal_id) or get_local_store().load_audit_entries(deal_id)
+    return verify_chain_integrity(deal_id, entries).model_dump(mode="json")
+
+
 MCP_TOOL_REGISTRY: list[dict[str, Any]] = [
     {
         "name": "list_deals",
@@ -204,6 +310,75 @@ MCP_TOOL_REGISTRY: list[dict[str, Any]] = [
             "required": ["deal_id"],
         },
     },
+    {
+        "name": "simulate_prorata",
+        "description": "Compute exact Decimal day-count pro-rata mid-term amendment billing for a deal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "deal_id": {"type": "string", "description": "Deal ID from list_deals"},
+                "amendment_effective_date": {"type": "string", "description": "Optional YYYY-MM-DD effective date"},
+                "old_annual_amount": {"type": "number", "description": "Optional previous annual amount"},
+                "new_annual_amount": {"type": "number", "description": "Optional amended annual amount"},
+            },
+            "required": ["deal_id"],
+        },
+    },
+    {
+        "name": "simulate_ramp",
+        "description": "Generate a multi-year SaaS ramp schedule with compounding annual uplift percentage.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "base_annual_amount": {"type": "number", "default": 50000},
+                "years": {"type": "integer", "default": 3},
+                "annual_uplift_percent": {"type": "number", "default": 5.0},
+                "billing_cycle": {"type": "string", "enum": ["ANNUAL", "QUARTERLY", "MONTHLY"], "default": "ANNUAL"},
+                "currency": {"type": "string", "default": "USD"},
+            },
+        },
+    },
+    {
+        "name": "simulate_usage",
+        "description": "Simulate graduated or volume tiered usage billing with minimum commitment true-up.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "units_consumed": {"type": "integer", "default": 250000},
+                "model": {"type": "string", "enum": ["GRADUATED", "VOLUME"], "default": "GRADUATED"},
+                "minimum_commitment": {"type": "number", "default": 0},
+                "currency": {"type": "string", "default": "USD"},
+            },
+        },
+    },
+    {
+        "name": "get_document_lineage",
+        "description": "Return document precedence hierarchy and cross-reference lineage edges for a deal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"deal_id": {"type": "string"}},
+            "required": ["deal_id"],
+        },
+    },
+    {
+        "name": "get_renewal_radar",
+        "description": "Scan all portfolio deals for approaching 30/60/90-day auto-renewal notice deadlines.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "as_of_date": {"type": "string", "description": "Optional YYYY-MM-DD reference date"},
+            },
+        },
+    },
+    {
+        "name": "verify_audit_chain",
+        "description": "Cryptographically verify the SHA-256 hash-chained audit ledger integrity for a deal.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"deal_id": {"type": "string"}},
+            "required": ["deal_id"],
+        },
+    },
 ]
 
 
@@ -227,4 +402,33 @@ def dispatch_mcp_tool(name: str, arguments: Optional[dict[str, Any]] = None) -> 
         return get_clause_diff(str(args["deal_id"]))
     if name == "run_multi_agent_audit":
         return run_multi_agent_audit(str(args["deal_id"]))
+    if name == "simulate_prorata":
+        return simulate_prorata(
+            deal_id=str(args["deal_id"]),
+            amendment_effective_date=args.get("amendment_effective_date"),
+            old_annual_amount=args.get("old_annual_amount"),
+            new_annual_amount=args.get("new_annual_amount"),
+        )
+    if name == "simulate_ramp":
+        return simulate_ramp(
+            base_annual_amount=float(args.get("base_annual_amount", 50000)),
+            years=int(args.get("years", 3)),
+            annual_uplift_percent=float(args.get("annual_uplift_percent", 5.0)),
+            billing_cycle=str(args.get("billing_cycle", "ANNUAL")),
+            currency=str(args.get("currency", "USD")),
+        )
+    if name == "simulate_usage":
+        return simulate_usage(
+            units_consumed=int(args.get("units_consumed", 250000)),
+            model=str(args.get("model", "GRADUATED")),
+            minimum_commitment=float(args.get("minimum_commitment", 0)),
+            currency=str(args.get("currency", "USD")),
+            tiers=args.get("tiers"),
+        )
+    if name == "get_document_lineage":
+        return get_document_lineage(str(args["deal_id"]))
+    if name == "get_renewal_radar":
+        return get_renewal_radar(as_of_date=args.get("as_of_date"))
+    if name == "verify_audit_chain":
+        return verify_audit_chain(str(args["deal_id"]))
     raise KeyError(f"Unknown MCP tool: {name}")

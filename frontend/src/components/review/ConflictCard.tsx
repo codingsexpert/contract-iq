@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AlertIcon, CheckIcon, PencilIcon } from "./icons";
+import { AlertIcon, CheckIcon, PencilIcon } from "../layout/icons";
 
 export interface UiConflictOption {
   id: string;
@@ -77,10 +77,12 @@ export default function ConflictCard(p: Props) {
       </div>
       <p className="conflictReason">{conflict.reason}</p>
 
-      <div className="optionList">
+      <div className="optionList" role="radiogroup" aria-label={conflict.title}>
         {conflict.options.map((option) => (
           <button
             key={option.id}
+            role="radio"
+            aria-checked={p.choice === option.id}
             className={p.choice === option.id ? "optionRow selected" : "optionRow"}
             onClick={(e) => {
               e.stopPropagation();
@@ -110,6 +112,7 @@ export default function ConflictCard(p: Props) {
         >
           <input
             autoFocus
+            aria-label={`Custom ${conflict.title}`}
             value={draft}
             placeholder={`Enter custom ${conflict.title.toLowerCase()}...`}
             onChange={(e) => setDraft(e.target.value)}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { AlertIcon } from "@/components/icons";
+import { AlertIcon } from "@/components/layout/icons";
 
 export default function GlobalError({
   error,

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { CheckIcon, PencilIcon } from "./icons";
+import { CheckIcon, PencilIcon } from "../layout/icons";
 import type { ClauseEvidence } from "@/types/contract";
 
 export interface VerifiedTermItem {
@@ -9,6 +9,7 @@ export interface VerifiedTermItem {
   label: string;
   value: string;
   source: string;
+  sourceDocId?: string;
   group: "Parties & dates" | "Pricing & payment" | "Renewal";
   evidence: ClauseEvidence | null;
 }
@@ -16,6 +17,8 @@ export interface VerifiedTermItem {
 interface VerifiedTermsProps {
   items: VerifiedTermItem[];
   overrides: Record<string, string>;
+  activeDocId?: string;
+  title?: string;
   onOverrideChange: (key: string, val: string) => void;
   onJumpToEvidence: (ev: ClauseEvidence | null, label: string) => void;
 }
@@ -23,6 +26,8 @@ interface VerifiedTermsProps {
 export default function VerifiedTerms({
   items,
   overrides,
+  activeDocId,
+  title = "Agreed across documents",
   onOverrideChange,
   onJumpToEvidence,
 }: VerifiedTermsProps) {
@@ -38,7 +43,7 @@ export default function VerifiedTerms({
       <div className="cardHead" style={{ marginBottom: 8 }}>
         <div>
           <p className="sectionLabel">Verified terms</p>
-          <h2>Agreed across documents</h2>
+          <h2>{title}</h2>
         </div>
         <span className="badge success">{items.length} terms</span>
       </div>
@@ -52,11 +57,20 @@ export default function VerifiedTerms({
             {groupItems.map((item) => {
               const hasOverride = (overrides[item.key] ?? "").trim() !== "";
               const isEditing = editingKey === item.key;
+              const isFromActiveDoc = Boolean(activeDocId) && item.sourceDocId === activeDocId;
               return (
                 <div key={item.key}>
                   <div
-                    className="termRow"
+                    className={isFromActiveDoc ? "termRow docMatch" : "termRow"}
+                    role="button"
+                    tabIndex={0}
                     onClick={() => onJumpToEvidence(item.evidence, item.label)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onJumpToEvidence(item.evidence, item.label);
+                      }
+                    }}
                   >
                     <span className="termCheck">
                       <CheckIcon size={14} />
@@ -87,6 +101,7 @@ export default function VerifiedTerms({
                     <div className="inlineEdit">
                       <input
                         autoFocus
+                        aria-label={`Edit ${item.label}`}
                         value={overrides[item.key] ?? ""}
                         placeholder={`New value (current: ${item.value})`}
                         onChange={(e) => onOverrideChange(item.key, e.target.value)}

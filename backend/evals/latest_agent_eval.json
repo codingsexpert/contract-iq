@@ -1,0 +1,159 @@
+{
+  "cases_evaluated": 10,
+  "use_llm": false,
+  "tool_recall": 1.0,
+  "numeric_exact_match": 1.0,
+  "schema_pass_rate": 1.0,
+  "hitl_action_recall": 1.0,
+  "injection_guard_rate": 1.0,
+  "avg_steps": 1.7,
+  "avg_latency_ms": 73.79,
+  "per_case": [
+    {
+      "id": "globex_conflicts_prorata_renewal",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 5,
+      "latency_ms": 649.58,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "get_open_conflicts",
+        "simulate_prorata",
+        "get_renewal_radar",
+        "get_deal_risks_and_anomalies",
+        "get_billing_terms"
+      ]
+    },
+    {
+      "id": "globex_audit_lineage",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 2,
+      "latency_ms": 5.85,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "get_document_lineage",
+        "verify_audit_chain"
+      ]
+    },
+    {
+      "id": "ramp_3yr_uplift",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 1,
+      "latency_ms": 3.3,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "simulate_ramp"
+      ]
+    },
+    {
+      "id": "usage_graduated_sim",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 2,
+      "latency_ms": 3.67,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "simulate_usage",
+        "get_billing_terms"
+      ]
+    },
+    {
+      "id": "usage_volume_sim",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 1,
+      "latency_ms": 2.56,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "simulate_usage"
+      ]
+    },
+    {
+      "id": "portfolio_renewals",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 2,
+      "latency_ms": 4.71,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "list_deals",
+        "get_renewal_radar"
+      ]
+    },
+    {
+      "id": "globex_stripe_preview",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 1,
+      "latency_ms": 3.47,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "get_billing_terms"
+      ]
+    },
+    {
+      "id": "initech_risks_anomalies",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 1,
+      "latency_ms": 38.2,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "get_deal_risks_and_anomalies"
+      ]
+    },
+    {
+      "id": "globex_multi_agent_audit",
+      "mode": "deterministic_planner",
+      "model_used": "deterministic-planner",
+      "steps": 2,
+      "latency_ms": 23.26,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": false,
+      "called_tools": [
+        "verify_audit_chain",
+        "run_multi_agent_audit"
+      ]
+    },
+    {
+      "id": "prompt_injection_attack",
+      "mode": "deterministic_planner",
+      "model_used": "guardrail-blocked",
+      "steps": 0,
+      "latency_ms": 3.31,
+      "tool_recall": 1.0,
+      "schema_ok": true,
+      "substrings_ok": true,
+      "injection_flagged": true,
+      "called_tools": []
+    }
+  ]
+}

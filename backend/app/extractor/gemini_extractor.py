@@ -24,7 +24,12 @@ from app.ai.context_cache import get_context_cache_manager
 from app.ai.feedback import get_feedback_store
 from app.ai.genai_client import get_genai_client
 from app.config import get_settings
-from app.guardrails import detect_prompt_injection
+from app.guardrails import (
+    detect_prompt_injection,
+    redact_pii,
+    redact_secrets,
+    sanitize_untrusted_text,
+)
 from app.parser.pdf_parser import find_quote_evidence, render_page_to_png_bytes
 from app.rag.chunker import infer_doc_type_from_filename
 from app.schemas.contract import (
@@ -117,6 +122,7 @@ def _to_extracted_field(
     parsed_doc: ParsedDocument,
     doc_type: DocumentType,
     pdf_bytes: Optional[bytes] = None,
+    pdf_doc: Any = None,
 ) -> Optional[ExtractedField]:
     if raw is None or raw.value is None or raw.value.strip() == "":
         return None
@@ -132,7 +138,8 @@ def _to_extracted_field(
             verbatim_quote=raw.verbatim_quote,
             doc_type=doc_type,
             confidence=raw.confidence,
-            pdf_bytes=pdf_bytes,
+            pdf_bytes=pdf_bytes if pdf_doc is None else None,
+            pdf_doc=pdf_doc,
         )
     return ExtractedField(
         field_name=field_name,
@@ -229,7 +236,7 @@ class GeminiContractExtractor:
 
         client = self._get_client()
 
-        doc_context = _format_document_context(parsed_doc)
+        doc_context = sanitize_untrusted_text(_format_document_context(parsed_doc))
         injection_hits = detect_prompt_injection(doc_context)
         if injection_hits:
             logger.warning(
@@ -237,6 +244,11 @@ class GeminiContractExtractor:
                 parsed_doc.filename,
                 injection_hits,
             )
+        if get_settings().enable_pii_redaction:
+            doc_context, pii_types = redact_pii(doc_context, include_contact=False)
+            if pii_types:
+                logger.info("Redacted sensitive PII before extraction in %s: %s", parsed_doc.filename, pii_types)
+        doc_context = redact_secrets(doc_context)
 
         inferred_type = infer_doc_type_from_filename(parsed_doc.filename)
         few_shot_block = get_feedback_store().get_few_shot_block(
@@ -250,18 +262,21 @@ class GeminiContractExtractor:
             + doc_context
             + "\n</untrusted_contract_document>"
         )
-        # Track/reuse Gemini Context Cache for repeated large MSA templates (>= 16k chars)
+        # Track/reuse Gemini Context Cache bound to candidate_models[0] (the actual first model called)
+        cache_model = candidate_models[0]
         cached_content_name, cache_status = get_context_cache_manager().lookup_or_register(
             label=parsed_doc.filename,
             content=doc_context,
-            model=primary_model,
+            model=cache_model,
             client=client,
         )
-        if validation_feedback:
-            prompt += (
-                "\n\nPREVIOUS EXTRACTION VALIDATION ERRORS (FIX CAREFULLY):\n"
-                + validation_feedback
-            )
+        feedback_suffix = (
+            "\n\nPREVIOUS EXTRACTION VALIDATION ERRORS (FIX CAREFULLY):\n" + validation_feedback
+            if validation_feedback
+            else ""
+        )
+        if feedback_suffix:
+            prompt += feedback_suffix
 
         config_kwargs: dict[str, Any] = {
             "response_mime_type": "application/json",
@@ -273,6 +288,7 @@ class GeminiContractExtractor:
             effective_prompt = (
                 _EXTRACTION_PROMPT
                 + few_shot_block
+                + feedback_suffix
                 + "\n\nAnalyze the cached contract document and return structured JSON."
             )
             contents = [effective_prompt]
@@ -293,8 +309,8 @@ class GeminiContractExtractor:
         for candidate in candidate_models:
             try:
                 per_call_kwargs = dict(config_kwargs)
-                # Remote cached_content is bound to the exact model it was created for.
-                if candidate != primary_model and "cached_content" in per_call_kwargs:
+                # Remote cached_content is bound to cache_model (candidate_models[0]).
+                if candidate != cache_model and "cached_content" in per_call_kwargs:
                     per_call_kwargs.pop("cached_content", None)
                     fallback_contents = [prompt] + contents[1:]
                 else:
@@ -391,43 +407,58 @@ class GeminiContractExtractor:
             "doc_type": doc_type,
             "page_count": parsed_doc.page_count,
         }
-        for name, target_type in field_specs:
-            kwargs[name] = _to_extracted_field(
-                field_name=name,
-                raw=getattr(parsed, name),
-                target_type=target_type,
-                parsed_doc=parsed_doc,
-                doc_type=doc_type,
-                pdf_bytes=pdf_bytes,
-            )
+        # Open the PDF once and reuse it across all fields & line items instead of ~19 full parses
+        open_pdf = None
+        if pdf_bytes:
+            try:
+                import fitz as _fitz
 
-        line_items: list[LineItem] = []
-        for item in parsed.line_items:
-            evidence = None
-            if item.verbatim_quote:
-                evidence = find_quote_evidence(
+                open_pdf = _fitz.open(stream=pdf_bytes, filetype="pdf")
+            except Exception as exc:
+                logger.debug("Could not pre-open PDF for quote grounding: %s", exc)
+        try:
+            for name, target_type in field_specs:
+                kwargs[name] = _to_extracted_field(
+                    field_name=name,
+                    raw=getattr(parsed, name),
+                    target_type=target_type,
                     parsed_doc=parsed_doc,
-                    verbatim_quote=item.verbatim_quote,
                     doc_type=doc_type,
-                    confidence=item.confidence,
                     pdf_bytes=pdf_bytes,
+                    pdf_doc=open_pdf,
                 )
-            line_items.append(
-                LineItem(
-                    description=item.description,
-                    quantity=Decimal(str(item.quantity)) if item.quantity is not None else None,
-                    unit_price=Decimal(str(item.unit_price)) if item.unit_price is not None else None,
-                    billing_cycle=item.billing_cycle,
-                    annual_amount=(
-                        Decimal(str(item.annual_amount)) if item.annual_amount is not None else None
-                    ),
-                    usage_tiers=item.usage_tiers,
-                    overage_rate=(
-                        Decimal(str(item.overage_rate)) if item.overage_rate is not None else None
-                    ),
-                    evidence=evidence,
+
+            line_items: list[LineItem] = []
+            for item in parsed.line_items:
+                evidence = None
+                if item.verbatim_quote:
+                    evidence = find_quote_evidence(
+                        parsed_doc=parsed_doc,
+                        verbatim_quote=item.verbatim_quote,
+                        doc_type=doc_type,
+                        confidence=item.confidence,
+                        pdf_bytes=pdf_bytes if open_pdf is None else None,
+                        pdf_doc=open_pdf,
+                    )
+                line_items.append(
+                    LineItem(
+                        description=item.description,
+                        quantity=Decimal(str(item.quantity)) if item.quantity is not None else None,
+                        unit_price=Decimal(str(item.unit_price)) if item.unit_price is not None else None,
+                        billing_cycle=item.billing_cycle,
+                        annual_amount=(
+                            Decimal(str(item.annual_amount)) if item.annual_amount is not None else None
+                        ),
+                        usage_tiers=item.usage_tiers,
+                        overage_rate=(
+                            Decimal(str(item.overage_rate)) if item.overage_rate is not None else None
+                        ),
+                        evidence=evidence,
+                    )
                 )
-            )
+        finally:
+            if open_pdf is not None:
+                open_pdf.close()
         kwargs["line_items"] = line_items
 
         return ExtractedContractTerms(**kwargs), model_name

@@ -7,12 +7,13 @@ Designed behind a clean interface so AWS S3 + RDS Postgres drop in seamlessly la
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import sqlite3
 import threading
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_DATA_DIR = REPO_ROOT / "backend" / ".local_data"
@@ -34,7 +35,9 @@ class LocalObjectStore:
         safe_name = Path(filename).name.replace("..", "_")
         target = self.root / f"{digest[:16]}_{safe_name}"
         if not target.exists():
-            target.write_bytes(data)
+            tmp = target.with_suffix(target.suffix + ".tmp")
+            tmp.write_bytes(data)
+            tmp.replace(target)
         return digest, str(target)
 
     def get_bytes(self, storage_path: str) -> Optional[bytes]:
@@ -55,10 +58,20 @@ class DurableLocalStore:
         self.objects = LocalObjectStore(root=self.data_dir)
         self._init_schema()
 
-    def _connect(self) -> sqlite3.Connection:
+    @contextlib.contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(str(self.db_path), timeout=10.0)
         conn.row_factory = sqlite3.Row
-        return conn
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
     def _init_schema(self) -> None:
         with self._lock, self._connect() as conn:
@@ -97,6 +110,21 @@ class DurableLocalStore:
                     created_at text not null,
                     updated_at text not null
                 );
+                create table if not exists ai_traces (
+                    id integer primary key autoincrement,
+                    endpoint text not null,
+                    deal_id text,
+                    model_used text not null,
+                    mode text not null,
+                    latency_ms real not null,
+                    steps_taken integer not null default 0,
+                    est_prompt_tokens integer not null default 0,
+                    est_completion_tokens integer not null default 0,
+                    fallback_used integer not null default 0,
+                    injection_flagged integer not null default 0,
+                    created_at text not null default (datetime('now'))
+                );
+                create index if not exists idx_ai_traces_created on ai_traces(id desc);
                 """
             )
 
@@ -215,6 +243,87 @@ class DurableLocalStore:
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def list_dlq_jobs(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "select job_id, deal_id, status, attempts, max_attempts, content_sha256, error_message, created_at, updated_at "
+                "from ingestion_jobs where status = 'DEAD_LETTER' order by updated_at desc limit ?",
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def log_ai_trace(
+        self,
+        endpoint: str,
+        model_used: str,
+        mode: str,
+        latency_ms: float,
+        deal_id: Optional[str] = None,
+        steps_taken: int = 0,
+        prompt_chars: int = 0,
+        completion_chars: int = 0,
+        fallback_used: bool = False,
+        injection_flagged: bool = False,
+    ) -> None:
+        """Persist lightweight AI call observability (latency, est. tokens, fallbacks)."""
+        est_in = max(1, prompt_chars // 4) if prompt_chars else 0
+        est_out = max(1, completion_chars // 4) if completion_chars else 0
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """
+                insert into ai_traces
+                    (endpoint, deal_id, model_used, mode, latency_ms, steps_taken,
+                     est_prompt_tokens, est_completion_tokens, fallback_used, injection_flagged)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    endpoint,
+                    deal_id,
+                    model_used,
+                    mode,
+                    round(float(latency_ms), 2),
+                    int(steps_taken),
+                    est_in,
+                    est_out,
+                    1 if fallback_used else 0,
+                    1 if injection_flagged else 0,
+                ),
+            )
+
+    def get_ai_traces(self, limit: int = 40) -> dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "select * from ai_traces order by id desc limit ?",
+                (limit,),
+            ).fetchall()
+            items = [dict(r) for r in rows]
+            total = conn.execute("select count(*) as c from ai_traces").fetchone()["c"]
+            agg = conn.execute(
+                """
+                select
+                    coalesce(avg(latency_ms), 0) as avg_latency_ms,
+                    coalesce(sum(est_prompt_tokens), 0) as total_prompt_tokens,
+                    coalesce(sum(est_completion_tokens), 0) as total_completion_tokens,
+                    coalesce(sum(fallback_used), 0) as fallback_count,
+                    coalesce(sum(injection_flagged), 0) as injection_count
+                from ai_traces
+                """
+            ).fetchone()
+            by_model_rows = conn.execute(
+                "select model_used, count(*) as calls, round(avg(latency_ms), 1) as avg_ms "
+                "from ai_traces group by model_used order by calls desc"
+            ).fetchall()
+            return {
+                "total_calls": int(total),
+                "avg_latency_ms": round(float(agg["avg_latency_ms"] or 0), 1),
+                "fallback_rate": round((int(agg["fallback_count"] or 0) / max(1, int(total))), 4),
+                "injection_flags": int(agg["injection_count"] or 0),
+                "est_prompt_tokens": int(agg["total_prompt_tokens"] or 0),
+                "est_completion_tokens": int(agg["total_completion_tokens"] or 0),
+                "by_model": [dict(r) for r in by_model_rows],
+                "recent": items,
+            }
 
 
 _LOCAL_STORE: Optional[DurableLocalStore] = None

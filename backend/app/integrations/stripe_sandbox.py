@@ -9,6 +9,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Optional
 
 import httpx
@@ -37,10 +39,28 @@ def sync_deal_to_stripe(deal_id: str, stripe_payload: dict[str, Any]) -> StripeS
     days_until_due = int(stripe_payload.get("days_until_due") or 30)
     items = stripe_payload.get("items") or []
 
-    idem_key = hashlib.sha256(f"contractiq:{deal_id}:{currency}:{len(items)}".encode()).hexdigest()[:24]
-    total_cents = sum(
-        int((it.get("unit_amount_cents") or 0) * float(it.get("quantity") or 1))
-        for it in items
+    # Hash full normalized payload so overridden prices/customer generate a fresh idempotency key
+    canonical = json.dumps(
+        {
+            "deal_id": deal_id,
+            "customer_name": customer_name,
+            "currency": currency,
+            "days_until_due": days_until_due,
+            "items": items,
+        },
+        sort_keys=True,
+        default=str,
+        separators=(",", ":"),
+    )
+    idem_key = hashlib.sha256(f"contractiq:{canonical}".encode()).hexdigest()[:24]
+    total_cents = int(
+        sum(
+            (
+                (Decimal(str(it.get("unit_amount_cents") or 0)) * Decimal(str(it.get("quantity") or 1)))
+                for it in items
+            ),
+            Decimal("0"),
+        ).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
     )
 
     preview_steps = [

@@ -14,13 +14,13 @@ router = APIRouter(prefix="/api/v1/rag", tags=["rag"])
 
 
 @router.get("/stats", response_model=RagIndexStats)
-async def rag_stats() -> RagIndexStats:
+def rag_stats() -> RagIndexStats:
     """Return Hybrid RAG index statistics and pgvector availability."""
     return get_clause_store().get_stats()
 
 
 @router.post("/reindex", response_model=RagIndexStats)
-async def rag_reindex(request: Request) -> RagIndexStats:
+def rag_reindex(request: Request) -> RagIndexStats:
     """Ensure sample deals are indexed (and synced to pgvector if migrated)."""
     enforce_rate_limit(
         request,
@@ -33,7 +33,7 @@ async def rag_reindex(request: Request) -> RagIndexStats:
 
 
 @router.post("/ask", response_model=RagAnswerResponse)
-async def rag_ask(request: Request, payload: RagAskRequest) -> RagAnswerResponse:
+def rag_ask(request: Request, payload: RagAskRequest) -> RagAnswerResponse:
     """Answer a natural-language question across all contracts using BM25 + Vector + RRF."""
     enforce_rate_limit(
         request,

@@ -32,13 +32,13 @@ def test_uploaded_pdf_page_rendering_endpoint():
 
 
 def test_repository_gracefully_noops_without_supabase_keys(monkeypatch):
-    monkeypatch.delenv("SUPABASE_URL", raising=False)
-    monkeypatch.delenv("SUPABASE_SERVICE_ROLE_KEY", raising=False)
+    monkeypatch.setenv("SUPABASE_URL", "")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "")
     from app.config import get_settings
 
     get_settings.cache_clear()
     try:
-        assert persist_audit_log("deal-x", "APPROVE", "tester") in (True, False)
+        assert persist_audit_log("deal-x", "APPROVE", "tester") is False
         assert (
             persist_billing_config(
                 {
@@ -49,7 +49,7 @@ def test_repository_gracefully_noops_without_supabase_keys(monkeypatch):
                     "payment_terms_days": 30,
                 }
             )
-            in (True, False)
+            is False
         )
     finally:
         get_settings.cache_clear()
