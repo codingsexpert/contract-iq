@@ -9,7 +9,7 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
 ![Supabase](https://img.shields.io/badge/Supabase-pgvector-3FCF8E?style=flat-square&logo=supabase&logoColor=white)
 ![Langfuse](https://img.shields.io/badge/Langfuse-Observability-18181B?style=flat-square)
-![AWS Ready](https://img.shields.io/badge/AWS-App_Runner_%2B_Amplify-FF9900?style=flat-square&logo=amazonaws&logoColor=white)
+![AWS Live](https://img.shields.io/badge/AWS-Live_(EC2_%2B_Amplify)-FF9900?style=flat-square&logo=amazonaws&logoColor=white)
 ![pytest](https://img.shields.io/badge/pytest-88_passing-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
 ![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
 
@@ -17,10 +17,13 @@ ContractIQ converts signed B2B contracts (MSAs, Order Forms, Amendments) into **
 
 > **Core Principle:** LLMs extract unstructured commercial language; deterministic Python code validates math, dates, and legal precedence (`Amendment > Order Form > MSA`); humans resolve conflicts and approve before billing activation — the original signed PDF is never altered.
 
-## Deployment Status
+## Live Deployment (AWS — Docker-Free)
 
-- **Local Development:** `http://localhost:3000` (Frontend) & `http://localhost:8000/docs` (API).
-- **AWS Deployment Ready (Docker-free):** Includes [`apprunner.yaml`](apprunner.yaml), [`amplify.yml`](amplify.yml), and architecture blueprint in [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md) (S3, RDS `pgvector`, SQS + DLQ, App Runner, Amplify Hosting, optional Bedrock).
+- **Frontend (AWS Amplify Hosting):** [https://contract-iq.amplify.app](https://contract-iq.amplify.app)
+- **Backend API (AWS EC2 + Caddy Auto-HTTPS):** [https://32.237.91.156.sslip.io](https://32.237.91.156.sslip.io) · [Swagger Docs](https://32.237.91.156.sslip.io/docs)
+- **Health & Security Telemetry:** [`/health`](https://32.237.91.156.sslip.io/health) · [`/api/v1/security/status`](https://32.237.91.156.sslip.io/api/v1/security/status)
+- **MCP Server (13 Tools):** `https://32.237.91.156.sslip.io/api/v1/mcp`
+- **Scaling Blueprint:** [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md) (S3 Object Lock, RDS `pgvector`, SQS + DLQ, optional Bedrock failover).
 
 ---
 
